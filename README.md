@@ -220,42 +220,78 @@ server, so give a path (e.g. `D:\farm\records.xlsx`). If your client only lets
 you attach or paste a table, paste it as CSV and the Director saves it into
 the project with `import_pasted_table`.
 
+### Not only fish
+
+The research system covers every cultured group: finfish, crustaceans and
+other marine arthropods, bivalves, gastropods, cephalopods, echinoderms (sea
+cucumbers, urchins), seaweeds, microalgae, corals, sponges and others.
+`list_species_groups` gives, for each group, the usual culture units, how
+growth is measured, whether it is fed (so whether FCR applies), how losses
+are recorded, the key environmental variables and welfare notes.
+
+| Group | Typical unit | Growth measured as | FCR? |
+|---|---|---|---|
+| Finfish, crustaceans, gastropods, cephalopods | cage, tank, pond, raceway | individual weight (and length) | yes |
+| Bivalves | longline, raft, rack, bag | shell length, whole weight, biomass per bag | no (open water) |
+| Sea cucumbers, urchins | pond, pen, tank, IMTA | individual weight, test diameter | only if fed |
+| Seaweeds | longline, raft, net, tank | fresh biomass per line (RGR) | no |
+| Corals | nursery table or tree, tank | fragment area, extension, buoyant weight | no |
+| Microalgae | photobioreactor, raceway | biomass or cell density | no |
+
+Species-specific thresholds are never assumed: they come from you or a
+verified reference.
+
 ### Farm-data tools (Phase 1)
 
-Every analysis tool takes a `column_roles` mapping from canonical roles
-(`date`, `cage`, `species`, `temperature_c`, `salinity_ppt`, `do_mg_l`, `ph`,
-`feed_kg`, `mortality_count`, `abw_g`, `fish_count`,
-`stocking_density_kg_m3`, `biomass_kg`, `cost`, `batch`) to your file's own
-column names, so any spreadsheet layout works. Excel and CSV are supported.
+Every analysis tool takes a `column_roles` mapping from roles to your file's
+own column names, so any spreadsheet layout works (Excel and CSV):
+
+- **identity:** `date`, `unit` (cage, tank, pond, longline, raft, rack, bag,
+  nursery table, bioreactor), `species`, `batch`, `event` (stocking, harvest,
+  partial harvest, outplant, transfer, grading: these start a new production cycle)
+- **environment:** `temperature_c`, `salinity_ppt`, `do_mg_l`, `ph`, `light_par`,
+  `nitrate_mg_l`, `phosphate_mg_l`, `ammonia_mg_l`, `chlorophyll_a_ug_l`,
+  `turbidity_ntu`, `alkalinity`, `stocking_density_kg_m3`
+- **stock and growth:** `individual_weight_g`, `length_mm`, `area_cm2`,
+  `unit_biomass_kg`, `stock_count`, `mortality_count`, `feed_kg` (fed culture only), `cost`
+
+Older names (`cage`, `abw_g`, `fish_count`, `biomass_kg`) still work.
 
 - `suggest_column_roles(path)` — guesses the mapping from column names; confirm it before use.
 - `profile_dataset(path)` — rows, types, missing values, duplicates, date ranges.
 - `check_data_quality(path, column_roles)` — implausible values, conflicting
-  cage-day rows, gaps, ABW drops, likely kg-for-g entries, restocking events.
-- `compute_performance_metrics(path, column_roles)` — SGR, biomass-corrected
-  FCR and survival per sampling interval and per production cycle. A rise in
-  fish count starts a new cycle, so nothing is computed across a restock.
+  unit-day rows, gaps, falls in the growth measure (incl. likely unit errors such
+  as kg entered for g, or a harvest not recorded as an event), restocking and cycle events.
+- `compute_performance_metrics(path, column_roles, growth_measure=None)` —
+  specific and absolute growth rate on the chosen measure, FCR (fed culture
+  only) and survival (counted stock), per sampling interval and per production
+  cycle. Nothing is computed across a restock, harvest or outplant.
 - `discover_research_opportunities(path, column_roles, high_temperature_threshold_c=None)`
-  — thermal stress vs mortality (with lags), species survival, temperature
-  vs SGR and FCR, seasonal variation, temperature × DO/salinity, density vs
+  — thermal stress vs losses (with lags), species survival, temperature vs
+  growth and FCR, other environmental drivers of growth (light, nutrients,
+  chlorophyll-a, ...), seasonal variation, environment vs losses, density vs
   growth, each with evidence, data sufficiency and confounders.
+- `calculate_growth_rates(initial, final, days, measure)` — specific/relative and
+  absolute growth for weight, biomass (seaweed RGR), length, area or cell density.
 
 The analysis tools accept `project_dir` to save their output into a research project.
 
 - `export_analysis_table(path, column_roles, output_path, level)` — analysis-ready
-  CSV at `daily` (with `day_index`, `log_fish_count`, cycle, season, optional
+  CSV at `daily` (with `day_index`, `log_stock_count`, cycle, season, optional
   lagged temperature), `interval` or `cycle` level.
 
 ### Models, effect size and planning (Phases 2–3)
 
-- `fit_gee_model` — repeated measures within cages; Poisson with
-  `log_fish_count` offset for daily mortality (rate ratios), AR(1) over
-  `day_index`, bias-reduced robust SEs with few cages.
-- `fit_mixed_model` — random intercept per cage for interval/cycle outcomes.
-- `estimate_effect_size_from_records` — effect size from between-cage
+- `fit_gee_model` — repeated measures within culture units; Poisson with
+  `log_stock_count` offset for daily losses (rate ratios), AR(1) over
+  `day_index`, bias-reduced robust SEs with few units.
+- `fit_mixed_model` — random intercept per unit for interval/cycle outcomes.
+- `estimate_effect_size_from_records` — effect size from between-unit
   variation and your minimum important difference, ready for `calculate_sample_size`.
-- `plan_trial_resources` — fish, cages, biomass, density and feed; costs only
-  from unit costs you supply with a source.
+- `plan_trial_resources` — stock by individuals (fish, shrimp, oysters, coral
+  fragments) or by biomass (seaweed seed per line), units, density per m³ or per
+  m of line, feed only for fed culture; costs only from unit costs you supply
+  with a source.
 
 ### Research documents
 

@@ -58,11 +58,11 @@ def main() -> None:
             corrections.append({"row": ex["row"], "column": col, "new_value": None, "reason": issue["detail"]})
     for ex in by["exact_duplicate_rows"][0]["examples"]:
         corrections.append({"row": ex["row"], "action": "drop", "reason": "exact duplicate (double entry)"})
-    conflict_rows = sorted(ex["row"] for ex in by["conflicting_cage_date_rows"][0]["examples"])
+    conflict_rows = sorted(ex["row"] for ex in by["conflicting_unit_date_rows"][0]["examples"])
     corrections.append({"row": conflict_rows[-1], "action": "drop", "reason": "conflicting re-entry of the same cage-day; first entry kept after checking the paper log"})
-    for issue in by.get("abw_possible_unit_error", []):
+    for issue in by.get("measure_possible_unit_error", []):
         for ex in issue["examples"]:
-            corrections.append({"row": ex["row"], "column": ROLES["abw_g"], "new_value": round(ex["abw_g"] * 1000, 1), "reason": "ABW entered in kg; converted to g"})
+            corrections.append({"row": ex["row"], "column": ROLES["individual_weight_g"], "new_value": round(ex["individual_weight_g"] * 1000, 1), "reason": "ABW entered in kg; converted to g"})
     fix = ws.apply_data_corrections(str(PROJECT), RAW, corrections, DEMO + "'Apply all the listed corrections.'")
     clean = fix["corrected_file"]
     q2 = farm_data.check_data_quality(clean, ROLES)
@@ -75,10 +75,10 @@ def main() -> None:
     farm_data.export_analysis_table(clean, ROLES, interval, "interval")
     farm_data.export_analysis_table(clean, ROLES, cycle, "cycle")
 
-    gee = models.fit_gee_model(daily, "mortality_count", ["temperature_c_lag2", "do_mg_l", "species"], "cage",
-                               family="poisson", time="day_index", offset="log_fish_count",
+    gee = models.fit_gee_model(daily, "mortality_count", ["temperature_c_lag2", "do_mg_l", "species"], "unit",
+                               family="poisson", time="day_index", offset="log_stock_count",
                                interactions=[["temperature_c_lag2", "species"]])
-    mixed = models.fit_mixed_model(interval, "sgr", ["mean_temperature_c", "abw_start_g", "species"], "cage",
+    mixed = models.fit_mixed_model(interval, "sgr", ["mean_temperature_c", "start_value", "species"], "unit",
                                    quadratic=["mean_temperature_c"])
     ws.save_analysis(str(PROJECT), "gee_mortality", gee)
     ws.save_analysis(str(PROJECT), "mixed_sgr", mixed)
@@ -101,7 +101,7 @@ def main() -> None:
     cyc = pd.read_csv(cycle)
     complete = cyc[cyc["complete"]]
     # One row per cage (the experimental unit): mean over its complete cycles.
-    per_cage = complete.groupby(["cage", "species"], as_index=False)["survival_pct"].mean()
+    per_cage = complete.groupby(["unit", "species"], as_index=False)["survival_pct"].mean()
     per_cage.to_csv(proc / "cage_survival_complete_cycles.csv", index=False)
     f4 = figures.make_figure(str(proc / "cage_survival_complete_cycles.csv"), "mean_bar", "species", "survival_pct",
                              str(figs / "fig4_survival.png"), ylabel="Survival per production cycle (%), cage means", xlabel="")
@@ -111,7 +111,7 @@ def main() -> None:
     sob_cage = str(proc / "sobaity_complete_cycles.csv")
     sob.to_csv(sob_cage, index=False)
     es = models.estimate_effect_size_from_records(
-        sob_cage, "survival_pct", "cage", 10.0,
+        sob_cage, "survival_pct", "unit", 10.0,
         "a 10-percentage-point change in cycle survival is the smallest change farm management would act on",
     )
     n = power.calculate_sample_size("two_sample_t", es["cohens_d"], es["effect_size_source"])
@@ -122,10 +122,10 @@ def main() -> None:
     sob_fcr = float(sob["fcr"].mean())
     sob_surv = float(sob["survival_pct"].mean())
     plan = planning.plan_trial_resources(
-        treatments=2, units_per_treatment=units, fish_per_unit=12000, initial_weight_g=35, expected_final_weight_g=250,
+        treatments=2, units_per_treatment=units, individuals_per_unit=12000, initial_weight_g=35, expected_final_weight_g=250,
         duration_days=150, expected_fcr=round(sob_fcr, 2), expected_fcr_source="mean cycle FCR of Sobaity cages, synthetic farm records 2022–2024",
         expected_survival_pct=round(sob_surv, 1), expected_survival_source="mean complete-cycle survival of Sobaity cages, synthetic farm records",
-        fish_sampled_per_unit_per_event=30, sampling_events=6, spare_fish_pct=5,
+        sampled_per_unit_per_event=30, sampling_events=6, spare_stock_pct=5,
     )
 
     # ---- Analysis plan ------------------------------------------------------
@@ -162,14 +162,14 @@ def main() -> None:
             f"(achieved power {achieved['power']:.2f}). Caveat: {es['caveats'][0]}"
         ),
         "randomisation_and_blocking": "Cages are paired by position in the farm (exposure to current) and one cage of each pair is randomly assigned to each treatment (coin toss, recorded). All cages stocked from one hatchery batch on the same day.",
-        "sampling_schedule": f"Daily: temperature, DO, salinity (morning), feed given, mortalities removed and counted. Monthly: ABW from 30 fish per cage ({plan['fish']['removed_by_sampling']} fish removed in total over 6 samplings).",
+        "sampling_schedule": f"Daily: temperature, DO, salinity (morning), feed given, mortalities removed and counted. Monthly: ABW from 30 fish per cage ({plan['stock']['removed_by_sampling']} fish removed in total over 6 samplings).",
         "response_variables": "- Cumulative mortality % per cage (primary).\n- SGR, biomass-corrected FCR and survival per cage (secondary), computed with the same formulas as the farm-data tools.\n- Mortality cause recorded where possible (gill, parasite, unknown).",
         "statistical_analysis_plan": "See statistical_analysis_plan.xlsx. Primary: Welch t-test on cage cumulative mortality. Secondary: Poisson GEE on daily deaths with log(fish count) offset and AR(1) correlation; ANCOVA on SGR with initial ABW.",
         "threats_to_validity": "- Cage position effects: controlled by pairing.\n- Different stocking batches: single batch, same day.\n- Disease outbreak unrelated to temperature: recorded and analysed as a sensitivity check.\n- Few cages: limited power for secondary outcomes; stated as a limitation.",
         "data_management": "Daily sheets with the column headings used by the farm-data tools; weekly entry and check_data_quality run; raw files registered in the project with checksum; corrections only through apply_data_corrections with approval.",
         "ethics_and_permits": "Humane endpoint: if daily mortality in any cage exceeds an agreed threshold, feeding returns to farm standard for that cage and the event is reported. Institutional animal-ethics approval and any authority permit to be obtained by the PI before stocking.",
         "resources_and_feasibility": (
-            f"{plan['design']['total_units']} cages, {plan['fish']['to_procure']:,} fingerlings (incl. 5% spare), "
+            f"{plan['design']['total_units']} cages, {plan['stock']['to_procure']:,} fingerlings (incl. 5% spare), "
             f"expected feed {plan['feed_kg']['total']:,.0f} kg (FCR {sob_fcr:.2f} from records), "
             f"biomass per cage {b0:,.0f} → {b1:,.0f} kg over 150 days. Costs: unit costs needed."
         ),
@@ -228,7 +228,7 @@ def main() -> None:
         "references_appendices": "Appendix A: statistical_analysis_plan.xlsx. Appendix B: research_design_document.docx.",
     }
     budget = [
-        {"item": "Sobaity fingerlings", "quantity": plan["fish"]["to_procure"], "unit": "fish", "unit_cost": None},
+        {"item": "Sobaity fingerlings", "quantity": plan["stock"]["to_procure"], "unit": "fish", "unit_cost": None},
         {"item": "Feed", "quantity": round(plan["feed_kg"]["total"]), "unit": "kg", "unit_cost": None},
         {"item": "Water-quality probe calibration", "quantity": 2, "unit": "service", "unit_cost": None},
         {"item": "Mortality diagnostics", "quantity": 20, "unit": "samples", "unit_cost": None},
@@ -262,7 +262,7 @@ def main() -> None:
         "mixed_model_sgr": {f["term"]: (round(f["estimate"], 5), round(f["p_value"], 4)) for f in mixed["fixed_effects"]},
         "effect_size": {"d": es["cohens_d"], "sd": es["between_unit_sd"], "n_units": es["n_units"]},
         "sample_size": {"per_group": n["units_per_group"], "planned": units, "achieved_power": achieved["power"]},
-        "resources": {"fish": plan["fish"]["to_procure"], "feed_kg": plan["feed_kg"]["total"]},
+        "resources": {"fish": plan["stock"]["to_procure"], "feed_kg": plan["feed_kg"]["total"]},
         "design_document_missing": dd["missing_sections"],
         "proposal_missing": prop["missing_sections"],
         "budget": prop["budget"],

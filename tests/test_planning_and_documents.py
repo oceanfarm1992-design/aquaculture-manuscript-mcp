@@ -8,7 +8,7 @@ from aquaculture_manuscript_mcp.tools import figures, planning, research_documen
 
 
 def _plan(**kw):
-    args = dict(treatments=3, units_per_treatment=4, fish_per_unit=100, initial_weight_g=50, expected_final_weight_g=150,
+    args = dict(treatments=3, units_per_treatment=4, individuals_per_unit=100, initial_weight_g=50, expected_final_weight_g=150,
                 duration_days=90, expected_fcr=1.5, expected_fcr_source="farm records 2024", expected_survival_pct=90,
                 expected_survival_source="farm records 2024")
     args.update(kw)
@@ -16,14 +16,31 @@ def _plan(**kw):
 
 
 def test_resource_plan_arithmetic():
-    r = _plan(fish_sampled_per_unit_per_event=5, sampling_events=2, unit_volume_m3=2.0)
+    r = _plan(sampled_per_unit_per_event=5, sampling_events=2, unit_volume_m3=2.0)
     assert r["design"]["total_units"] == 12
-    assert r["fish"]["stocked"] == 1200 and r["fish"]["to_procure"] == 1320
+    assert r["stock"]["stocked"] == 1200 and r["stock"]["to_procure"] == 1320
     # per unit: 10 deaths, 10 sampled, 80 at end; b0 = 5 kg, b1 = 12 kg, removed = 20 x 100 g = 2 kg
     assert r["biomass_kg"]["final_per_unit"] == pytest.approx(12.0)
     assert r["feed_kg"]["per_unit"] == pytest.approx(1.5 * (12 + 2 - 5))
     assert r["density_kg_m3"]["final"] == pytest.approx(6.0)
     assert r["costs"]["feed"] == "unit cost needed"
+
+
+def test_resource_plan_for_unfed_seaweed_by_biomass():
+    r = planning.plan_trial_resources(
+        treatments=2, units_per_treatment=4, duration_days=60,
+        initial_biomass_per_unit_kg=2.0, expected_final_biomass_per_unit_kg=18.0,
+        expected_final_biomass_source="farm records, 2024 Gracilaria lines", unit_length_m=50,
+    )
+    assert r["stock"]["basis"] == "biomass" and r["stock"]["seed_biomass_kg"] == pytest.approx(16.0)
+    assert r["biomass_per_m_line_kg"]["final"] == pytest.approx(18.0 / 50)
+    assert isinstance(r["feed_kg"], str) and "not planned" in r["feed_kg"]
+    with pytest.raises(ValueError, match="either by individuals"):
+        planning.plan_trial_resources(treatments=1, units_per_treatment=1, duration_days=10)
+    with pytest.raises(ValueError, match="is this culture fed"):
+        planning.plan_trial_resources(treatments=1, units_per_treatment=1, duration_days=10, initial_biomass_per_unit_kg=1,
+                                      expected_final_biomass_per_unit_kg=2, expected_final_biomass_source="x",
+                                      feed_cost_per_kg=1, feed_cost_source="q", currency="KWD")
 
 
 def test_resource_plan_requires_sources():

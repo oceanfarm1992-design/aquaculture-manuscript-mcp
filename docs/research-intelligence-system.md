@@ -12,8 +12,8 @@ result, reference, sample size or conclusion.
 
 | Decision | Choice | Effect on the design |
 |---|---|---|
-| Research scope | All aquaculture research | Agents and tools are species- and system-neutral. Marine/offshore cage culture (e.g. Sobaity, Shaam, Gabit) is the first worked domain. |
-| Data sources | Any records the user provides, plus literature | Excel/CSV/exported databases are read through a confirmed `column_roles` mapping rather than a fixed schema. Literature comes through CrossRef. |
+| Research scope | All aquaculture research, all cultured groups | Finfish, crustaceans and other arthropods, molluscs (bivalves, gastropods, cephalopods), echinoderms (sea cucumbers, urchins), seaweeds, microalgae, corals, sponges and others. `species_groups.py` records each group's culture units, growth measures, whether it is fed (FCR), how losses are recorded, key environmental variables and welfare notes. Offshore finfish cages (e.g. Sobaity, Shaam, Gabit) are one worked example. |
+| Data sources | Any records the user provides, plus literature | Excel/CSV/exported databases are read through a confirmed `column_roles` mapping rather than a fixed schema. The "unit" can be a cage, tank, pond, longline, raft, rack, bag, nursery table or bioreactor; growth can be individual weight, length, area or unit biomass; management events (harvest, outplant, reseeding) mark cycle boundaries. Literature comes through CrossRef. |
 | Autonomy | Agents work on their own between gates; the user approves key decisions | Four approval gates (G1–G4). Agents may *propose* a gate decision; only the user approves it. |
 
 ## 2. Architecture
@@ -64,7 +64,7 @@ Every specialist ends with the same block, which is what the Director reviews:
 | # | Prompt name | Phase | Responsible for | Backed by tools | Status |
 |---|---|---|---|---|---|
 | 01 | `research-director` | 0 | Workflow choice, routing, review, gates, final package | workspace tools, `import_pasted_table` + all agents | Built |
-| 02 | `data-intelligence-agent` | 1 | Profiling, column-role confirmation, quality checks, approved corrections, SGR/FCR/survival, analysis tables | `profile_dataset`, `suggest_column_roles`, `check_data_quality`, `apply_data_corrections`, `compute_performance_metrics`, `export_analysis_table` | Built + tested |
+| 02 | `data-intelligence-agent` | 1 | Organism group, profiling, column-role confirmation, quality checks, approved corrections, growth/FCR/survival, analysis tables | `list_species_groups`, `profile_dataset`, `suggest_column_roles`, `check_data_quality`, `apply_data_corrections`, `compute_performance_metrics`, `calculate_growth_rates`, `export_analysis_table` | Built + tested |
 | 03 | `opportunity-discovery-agent` | 1 | Candidate research topics from validated data | `discover_research_opportunities`, `make_figure` | Built + tested |
 | 04 | `literature-review-agent` | 1 | Evidence, conflicts, gaps; verified reference library | `search_citations`, `resolve_doi_metadata`, `add_verified_reference` | Built + tested |
 | 05 | `question-hypothesis-agent` | 2 | Questions, objectives, hypotheses, conceptual framework → G1 | workspace tools | Prompt (reasoning task) |
@@ -125,11 +125,16 @@ prove cause. Accordingly, `discover_research_opportunities`:
   or a verified reference supplied it;
 - recommends a controlled follow-up study when the question is causal.
 
-Candidate scans implemented: thermal tolerance (temperature vs mortality, lags
-0–7 d, hot vs other days), species survival comparison, temperature vs SGR,
-temperature vs FCR, seasonal variation, temperature × DO/salinity interaction,
-stocking density vs growth. A scan whose required columns are missing is listed
-under `skipped_candidates` with the columns it needs.
+Candidate scans implemented: thermal tolerance (temperature vs losses, lags
+0–7 d, hot vs other days), species survival comparison, temperature vs growth
+rate, temperature vs FCR (fed culture), other environmental drivers of growth
+(light, nutrients, chlorophyll-a, salinity, DO, turbidity, alkalinity — e.g.
+light for seaweeds, food supply for bivalves), seasonal variation, environment
+vs losses (with temperature × DO), stocking density vs growth. A scan whose
+required columns are missing — e.g. FCR for unfed seaweed, survival without
+stock counts — is listed under `skipped_candidates` with the columns it needs.
+Tested on synthetic seaweed-longline, coral-nursery and oyster-bag data as well
+as finfish cages (`tests/test_species_groups.py`).
 
 ## 6. System capabilities
 
@@ -151,7 +156,7 @@ Daily or monthly rows from the same cage are not independent, so Phase 2 uses:
 
 - `fit_gee_model`: generalized estimating equations, robust SEs (bias-reduced
   below 40 cages), working correlation AR(1) over `day_index`, exchangeable or
-  independence. For daily deaths: Poisson family with offset `log_fish_count`;
+  independence. For daily losses: Poisson family with offset `log_stock_count`;
   coefficients come with rate ratios. Pearson dispersion is reported.
 - `fit_mixed_model`: linear mixed model, random intercept per cage, for
   interval SGR/FCR or cycle outcomes; reports the ICC and convergence.

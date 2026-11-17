@@ -59,6 +59,28 @@ def _write_json(path: Path, data) -> None:
     path.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
 
 
+def git_exposure_warning(path: Path) -> str | None:
+    """Warn if ``path`` is inside a git working tree and is NOT ignored there,
+    i.e. farm data saved at that path could be committed and pushed.
+    Returns None when the path is outside any repository or is ignored."""
+    import shutil as _shutil
+    import subprocess
+
+    path = Path(path).resolve()
+    repo = next((d for d in [path, *path.parents] if (d / ".git").exists()), None)
+    if repo is None or not _shutil.which("git"):
+        return None
+    probe = path / "__farm_data_probe__.csv"
+    result = subprocess.run(["git", "check-ignore", "-q", str(probe)], cwd=repo, capture_output=True)
+    if result.returncode == 0:
+        return None
+    return (
+        f"WARNING: {path} is inside the git repository {repo} and is not ignored there. "
+        "Farm data saved here could be committed and pushed. Move the project outside the "
+        "repository or add it to that repository's .gitignore before adding data."
+    )
+
+
 def create_research_project(project_dir: str, name: str, description: str, workflow: str) -> dict:
     """Create the project folder structure. workflow: "A_question_first"
     (research idea -> design -> proposal) or "B_data_first" (existing farm
@@ -75,7 +97,11 @@ def create_research_project(project_dir: str, name: str, description: str, workf
     _write_json(p / "decisions.json", [])
     _write_json(p / "references" / "library.json", [])
     (p / "audit.jsonl").touch()
-    return {"project_dir": str(p), **meta, "gates": GATES}
+    result = {"project_dir": str(p), **meta, "gates": GATES}
+    warning = git_exposure_warning(p / "data" / "raw")
+    if warning:
+        result["git_warning"] = warning
+    return result
 
 
 def register_dataset(project_dir: str, source_path: str, description: str) -> dict:
@@ -95,7 +121,11 @@ def register_dataset(project_dir: str, source_path: str, description: str) -> di
     entry = {"file": dest.name, "sha256": digest, "description": description, "source_path": str(src), "registered": _now()}
     manifest.append(entry)
     _write_json(manifest_path, manifest)
-    return {"registered": str(dest), **entry}
+    result = {"registered": str(dest), **entry}
+    warning = git_exposure_warning(dest.parent)
+    if warning:
+        result["git_warning"] = warning
+    return result
 
 
 def import_pasted_table(project_dir: str, csv_text: str, filename: str, description: str) -> dict:

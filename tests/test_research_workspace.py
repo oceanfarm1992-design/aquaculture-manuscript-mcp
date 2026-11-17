@@ -71,6 +71,24 @@ def test_reference_library_stores_only_resolved_dois(project, monkeypatch):
     assert len(ws.list_references(project)) == 1
 
 
+def test_git_exposure_warning(tmp_path):
+    import shutil
+    import subprocess
+
+    if not shutil.which("git"):
+        pytest.skip("git not installed")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    r = ws.create_research_project(str(repo / "proj"), "n", "d", "B_data_first")
+    assert "git_warning" in r and "could be committed" in r["git_warning"]
+    (repo / ".gitignore").write_text("proj2/\n")
+    r2 = ws.create_research_project(str(repo / "proj2"), "n", "d", "B_data_first")
+    assert "git_warning" not in r2
+    r3 = ws.create_research_project(str(tmp_path / "outside"), "n", "d", "B_data_first")
+    assert "git_warning" not in r3
+
+
 def test_import_pasted_table(project):
     r = ws.import_pasted_table(project, "Date,Cage,Temp\n2024-01-01,C1,25.1\n", "pasted.csv", "pasted by user")
     assert r["source_path"] == "pasted in conversation"

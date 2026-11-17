@@ -10,14 +10,14 @@ Issues: 4 errors, 1 warnings, 11 info.
 
 | Severity | Check | Detail | Count |
 |---|---|---|---|
-| error | conflicting_cage_date_rows | same cage and date recorded more than once with different values | 2 |
+| error | conflicting_unit_date_rows | same unit and date recorded more than once with different values | 2 |
 | error | implausible_value | temperature_c outside physically plausible range -2.0–40.0 | 1 |
 | error | implausible_value | feed_kg outside physically plausible range 0.0–None | 1 |
-| error | abw_possible_unit_error | cage H2: ABW fell >90% between samplings within one production cycle (kg entered instead of g?) | 1 |
+| error | measure_possible_unit_error | unit H2: individual_weight_g fell >90% between samplings within one production cycle (wrong unit entered, e.g. kg for g?) | 1 |
 | warning | exact_duplicate_rows | identical rows (likely double entry); the later copy is listed | 3 |
-| info | date_gaps | cage G3: 10 day(s) without a record inside its date span | 10 |
+| info | date_gaps | unit G3: 10 day(s) without a record inside its date span | 10 |
 
-Cleaning applied for analysis (reported, not hidden): `{"exact_duplicate_rows_dropped": 3, "implausible_values_set_to_missing": {"temperature_c": 1, "feed_kg": 1}, "rows_dropped_unparseable_date": 0, "duplicate_cage_date_rows_dropped_keep_first": 1, "production_cycles_per_cage": {"G1": 4, "G2": 4, "G3": 4, "H1": 4, "H2": 4, "H3": 4, "S1": 4, "S2": 4, "S3": 4}}`
+Cleaning applied for analysis (reported, not hidden): `{"exact_duplicate_rows_dropped": 3, "implausible_values_set_to_missing": {"temperature_c": 1, "feed_kg": 1}, "rows_dropped_unparseable_date": 0, "duplicate_unit_date_rows_dropped_keep_first": 1, "production_cycles_per_unit": {"G1": 4, "G2": 4, "G3": 4, "H1": 4, "H2": 4, "H3": 4, "S1": 4, "S2": 4, "S3": 4}, "cycle_boundaries_from": ["stock_count"]}`
 
 ## 2. Performance by cage
 
@@ -37,12 +37,12 @@ Restocking (fish count rising) starts a new production cycle; values are means o
 
 ## 3. Research opportunities (Opportunity Discovery Agent)
 
-_Observational farm data: this is an association, not evidence of cause. Daily records from the same cage are autocorrelated, so p-values computed on daily rows overstate certainty. Treat as a candidate for a designed study, not a finding._
+_Observational farm data: this is an association, not evidence of cause. Repeated records from the same culture unit are autocorrelated, so p-values computed on daily rows overstate certainty. Treat as a candidate for a designed study, not a finding._
 
 ### Thermal tolerance — `thermal_mortality`
-**Draft question:** Is daily mortality higher when water temperature reaches or exceeds 33.0 °C, and does the response differ between species and with a time lag?
+**Draft question:** Are losses higher when water temperature reaches or exceeds 33.0 °C, and does the response differ between species and with a time lag?
 
-Method: Spearman correlation of temperature (lagged 0–7 d, within cage) with mortality_rate_pct; Mann–Whitney comparison of mortality on days >= threshold vs other days, per species.  
+Method: Spearman correlation of temperature (lagged 0–7 d, within unit) with mortality_rate_pct; Mann–Whitney comparison of losses on days >= threshold vs other days, per species.  
 Data sufficiency: **adequate_for_exploration**   
 Threshold: 33.0 °C (90th percentile of recorded temperature (no threshold supplied — replace with a literature or species-specific value))
 
@@ -54,36 +54,36 @@ Threshold: 33.0 °C (90th percentile of recorded temperature (no threshold suppl
 
 8 lags tested per species; the 'strongest lag' is selected post hoc and must be confirmed, not reported as a finding.
 
-Likely confounders: dissolved oxygen (falls as temperature rises), season and fish size/age, disease outbreaks, handling, grading or harvest events, feeding changes during heat.  
-Next step: Pre-register the threshold from literature, then fit a mixed model (cage as random effect, temporal autocorrelation) or design a controlled thermal-challenge trial for causal evidence.
+Likely confounders: dissolved oxygen (falls as temperature rises), season, size or age of the stock (specific growth rate of individual_weight_g usually falls as organisms grow), disease or bleaching events, handling, grading or harvest, feeding changes during heat (fed species).  
+Next step: Pre-register the threshold from literature, then fit a repeated-measures model (unit as cluster, temporal autocorrelation) or design a controlled thermal-challenge trial for causal evidence.
 
 ### Species comparison — `species_survival`
-**Draft question:** Does survival over a production cycle differ between species reared under the same farm conditions?
+**Draft question:** Does survival over a production cycle differ between species (or strains) cultured under the same farm conditions?
 
-Method: Per-cycle survival averaged per cage over complete production cycles (cage = experimental unit), compared across species with Kruskal–Wallis.  
+Method: Per-cycle survival averaged per unit over complete production cycles (unit = experimental unit), compared across species with Kruskal–Wallis.  
 Data sufficiency: **adequate_for_exploration**   
 - Gabit: 3 cages, mean survival 86.2%
 - Shaam: 3 cages, mean survival 79.9%
 - Sobaity: 3 cages, mean survival 67.8%
-- Kruskal–Wallis on per-cage survival: H = 7.20, P = 0.027
+- Kruskal–Wallis on per-unit survival: H = 7.20, P = 0.027
 
-Likely confounders: stocking date and season, initial fish size and hatchery source, cage position (exposure, current), stocking density.  
+Likely confounders: stocking or seeding date and season, initial size and seed/hatchery source, unit position (exposure, current, depth), stocking density.  
 Next step: Check whether species were stocked at comparable times and sizes; if not, compare within matched periods or design a side-by-side trial.
 
 ### Growth performance — `temperature_growth`
-**Draft question:** How does specific growth rate change with mean water temperature over the sampling interval, and is there an optimum or upper limit for each species?
+**Draft question:** How does the specific growth rate of individual_weight_g change with mean water temperature, and is there an optimum or upper limit for each species?
 
 Method: Per sampling interval: SGR vs mean temperature (Spearman; descriptive quadratic fit per species).  
 Data sufficiency: **adequate_for_exploration**   
 
 | Species | Intervals | Spearman ρ | Fitted peak (°C, descriptive) |
 |---|---|---|---|
-| Gabit | 95 | 0.61 | 28.7 |
-| Shaam | 96 | 0.46 | 25.3 |
-| Sobaity | 96 | 0.21 | 26.4 |
+| Gabit | 95 | 0.61 | n/a |
+| Shaam | 96 | 0.46 | n/a |
+| Sobaity | 96 | 0.21 | n/a |
 
-Likely confounders: fish size (SGR falls with size regardless of temperature), feeding rate and feed type, dissolved oxygen, ABW sampling error (small samples).  
-Next step: Add fish size as a covariate (e.g. mixed model with cage random effect) before interpreting a temperature effect.
+Likely confounders: size or age of the stock (specific growth rate of individual_weight_g usually falls as organisms grow), food or nutrient supply, dissolved oxygen, sampling error in the growth measure.  
+Next step: Add size as a covariate (e.g. mixed model with unit random effect) before interpreting a temperature effect.
 
 ### Feed efficiency — `temperature_fcr`
 **Draft question:** How does feed conversion ratio change with water temperature, and above which temperature does feeding become inefficient?
@@ -93,29 +93,37 @@ Data sufficiency: **adequate_for_exploration**
 
 | Species | Intervals | Spearman ρ | Fitted peak (°C, descriptive) |
 |---|---|---|---|
-| Gabit | 88 | -0.41 | 28.2 |
-| Shaam | 88 | -0.27 | 27.9 |
-| Sobaity | 93 | -0.12 | 26.6 |
+| Gabit | 88 | -0.41 | n/a |
+| Shaam | 88 | -0.27 | n/a |
+| Sobaity | 93 | -0.12 | n/a |
 
-Likely confounders: fish size (SGR falls with size regardless of temperature), feeding rate and feed type, dissolved oxygen, ABW sampling error (small samples).  
-Next step: Add fish size as a covariate (e.g. mixed model with cage random effect) before interpreting a temperature effect.
+Likely confounders: size or age of the stock (specific growth rate of individual_weight_g usually falls as organisms grow), feeding rate and feed type (fed species), dissolved oxygen, sampling error in the growth measure.  
+Next step: Add size as a covariate (e.g. mixed model with unit random effect) before interpreting a temperature effect.
+
+### Environmental drivers of growth — `environment_growth`
+**Draft question:** Which environmental conditions (salinity_ppt, do_mg_l) are associated with faster specific growth rate of individual_weight_g, and do the associations differ between species?
+
+Method: Per sampling interval: Spearman correlation and descriptive quadratic fit of growth rate on each environmental mean, per species.  
+Data sufficiency: **adequate_for_exploration**   
+Likely confounders: temperature and season co-vary with light and nutrients, size or age of the stock (specific growth rate of individual_weight_g usually falls as organisms grow), epiphytes, fouling or grazing.  
+Next step: Model growth on the leading variables together (mixed model, unit random effect) or test the strongest driver in a controlled trial.
 
 ### Seasonal effects — `seasonal_variation`
-**Draft question:** How do growth and mortality vary across seasons, and is the pattern consistent between years and species?
+**Draft question:** How do growth and losses vary across seasons, and is the pattern consistent between years and species?
 
-Method: Season means of daily mortality (Kruskal–Wallis) and interval SGR, per species. Seasons are Northern-Hemisphere meteorological seasons.  
+Method: Season means of daily losses (Kruskal–Wallis) and interval growth rate, per species. Seasons are Northern-Hemisphere meteorological seasons — relabel for the Southern Hemisphere or tropical wet/dry seasons.  
 Data sufficiency: **adequate_for_exploration**   
 - Gabit: mean daily mortality % by season autumn 0.031, spring 0.030, summer 0.071, winter 0.031
 - Shaam: mean daily mortality % by season autumn 0.035, spring 0.029, summer 0.151, winter 0.031
 - Sobaity: mean daily mortality % by season autumn 0.042, spring 0.030, summer 0.321, winter 0.030
 
-Likely confounders: fish age/size progression within a production cycle, stocking and harvest timing, season bundles temperature, DO, salinity and day length together.  
-Next step: Compare like-for-like size classes across years; decompose season into temperature, DO and salinity effects.
+Likely confounders: stock age/size progression within a production cycle, stocking, seeding and harvest timing, season bundles temperature, light, nutrients, DO and salinity together.  
+Next step: Compare like-for-like size classes across years; decompose season into its environmental components.
 
 ### Environmental interaction — `environmental_interaction`
-**Draft question:** Do low dissolved oxygen and salinity extremes add to temperature-related mortality, and is the combination of high temperature and low DO worse than either alone?
+**Draft question:** Which conditions (salinity_ppt, do_mg_l) are associated with higher losses, and do they add to temperature-related losses?
 
-Method: Spearman correlations of DO and salinity with mortality; mean mortality in temperature (upper quartile) x DO (lower quartile) cells, per species.  
+Method: Spearman correlations of each environmental variable with daily losses; where temperature and DO are both recorded, mean losses in temperature (upper quartile) x DO (lower quartile) cells, per species.  
 Data sufficiency: **adequate_for_exploration**   
 
 | Species | Hot + low DO | Hot only | Low DO only | Neither | Days hot + low DO |
@@ -124,10 +132,10 @@ Data sufficiency: **adequate_for_exploration**
 | Shaam | 0.163 | 0.106 | 0.031 | 0.030 | 717 |
 | Sobaity | 0.355 | 0.181 | 0.040 | 0.030 | 707 |
 
-Likely confounders: temperature and DO are physically linked, biomass load (oxygen demand), algal blooms / weather events.  
-Next step: Fit a model with temperature, DO and their interaction (cage random effect); quarter-based cells are exploratory cut-points.
+Likely confounders: temperature, DO and light are physically and seasonally linked, biomass load, algal blooms, storms and sediment events.  
+Next step: Fit a model with the leading variables and their interaction (unit as cluster); quartile cells are exploratory cut-points.
 
-Skipped (columns not in the data): `density_growth` needs ['date', 'cage', 'abw_g', 'stocking_density_kg_m3']
+Skipped (columns not in the data): `density_growth` needs ['date', 'unit', 'a growth measure', 'stocking_density_kg_m3']
 
 ## 4. Literature search candidates (Literature Review Agent)
 

@@ -22,15 +22,15 @@ PROJECT = HERE / "project_heat_stress"
 
 CONFIRMED_ROLES = {
     "date": "Date",
-    "cage": "Cage No",
+    "unit": "Cage No",
     "species": "Species",
     "temperature_c": "Water Temp (°C)",
     "salinity_ppt": "Salinity (ppt)",
     "do_mg_l": "DO (mg/L)",
     "feed_kg": "Feed Given (kg)",
     "mortality_count": "Mortality (pcs)",
-    "abw_g": "ABW (g)",
-    "fish_count": "Fish Count",
+    "individual_weight_g": "ABW (g)",
+    "stock_count": "Fish Count",
 }
 
 LITERATURE_QUERIES = [
@@ -94,8 +94,8 @@ def main() -> None:
     L.append("## 2. Performance by cage\n")
     L.append("Restocking (fish count rising) starts a new production cycle; values are means over each cage's complete cycles.\n")
     L.append("| Cage | Species | Cycles (complete) | Survival % per cycle | SGR %/d | FCR (total feed / total gain) |\n|---|---|---|---|---|---|")
-    for c in metrics["per_cage"]:
-        L.append(f"| {c['cage']} | {c.get('species')} | {c['cycles_in_record']} ({c['complete_cycles']}) | {fmt(c.get('mean_survival_pct'), 1)} | {fmt(c.get('mean_sgr'))} | {fmt(c.get('mean_fcr'), 2)} |")
+    for c in metrics["per_unit"]:
+        L.append(f"| {c['unit']} | {c.get('species')} | {c['cycles_in_record']} ({c['complete_cycles']}) | {fmt(c.get('mean_survival_pct'), 1)} | {fmt(c.get('mean_sgr'))} | {fmt(c.get('mean_fcr'), 2)} |")
     L.append("")
 
     L.append("## 3. Research opportunities (Opportunity Discovery Agent)\n")
@@ -112,7 +112,7 @@ def main() -> None:
                 h = e["hot_vs_other_days"] or {}
                 lag = e["strongest_lag_days"]
                 rho = e["lagged_correlation_temperature_vs_mortality"].get(str(lag), {}).get("spearman_rho") if lag is not None else None
-                L.append(f"| {sp} | {e['n_cages']} | {fmt(h.get('mean_mortality_hot_days'))} | {fmt(h.get('mean_mortality_other_days'))} | {fmt(h.get('ratio'), 1)} | {lag} | {fmt(rho, 2)} |")
+                L.append(f"| {sp} | {e['n_units']} | {fmt(h.get('mean_mortality_hot_days'))} | {fmt(h.get('mean_mortality_other_days'))} | {fmt(h.get('ratio'), 1)} | {lag} | {fmt(rho, 2)} |")
             L.append(f"\n{c['multiple_testing_note']}\n")
         elif c["id"] in ("temperature_growth", "temperature_fcr"):
             L.append("\n| Species | Intervals | Spearman ρ | Fitted peak (°C, descriptive) |\n|---|---|---|---|")
@@ -123,7 +123,7 @@ def main() -> None:
             L.append("")
         elif c["id"] == "species_survival":
             for sp, s in c["evidence"]["survival_by_species"].items():
-                L.append(f"- {sp}: {s['cages']} cages, mean survival {s['mean']:.1f}%")
+                L.append(f"- {sp}: {s['units']} cages, mean survival {s['mean']:.1f}%")
             t = c["evidence"]["test"]
             if t:
                 L.append(f"- {t['test']}: H = {t['h_statistic']:.2f}, P = {t['p_value']:.3f}\n")

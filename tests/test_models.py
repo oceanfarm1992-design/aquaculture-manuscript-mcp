@@ -91,7 +91,7 @@ def test_daily_table_lag_respects_missing_days(farm_csv, column_roles, tmp_path)
     out = tmp_path / "daily.csv"
     farm_data.export_analysis_table(farm_csv, column_roles, str(out), "daily", temperature_lags=[2])
     t = pd.read_csv(out, parse_dates=["date"])
-    a1 = t[t["cage"] == "A1"].set_index("date")
+    a1 = t[t["unit"] == "A1"].set_index("date")
     day = a1.index[50]
     assert a1.loc[day, "temperature_c_lag2"] == pytest.approx(a1.loc[day - pd.Timedelta(days=2), "temperature_c"])
-    assert {"day_index", "log_fish_count", "cycle", "season", "mortality_rate_pct"} <= set(t.columns)
+    assert {"day_index", "log_stock_count", "cycle", "season", "mortality_rate_pct"} <= set(t.columns)
