@@ -14,7 +14,7 @@ async def test_prompts_tools_resources_all_register():
     tools = await mcp.list_tools()
     resources = await mcp.list_resources()
     assert len(prompts) == 7 + 12
-    assert len(tools) == 30 + 15 + 12 + 2
+    assert len(tools) == 30 + 15 + 12 + 2 + 5
     assert len(resources) == 4
 
 

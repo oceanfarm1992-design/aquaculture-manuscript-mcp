@@ -26,6 +26,7 @@ from aquaculture_manuscript_mcp.tools import (
     models,
     planning,
     power as power_tool,
+    reference_data,
     research_documents,
     research_workspace,
     statistics as statistics_tool,
@@ -413,6 +414,78 @@ def validate_bibtex(bibtex_text: str) -> dict:
     """Validate a .bib file: parse errors, missing required fields per entry
     type, duplicate keys, and entries with no DOI/URL to independently verify."""
     return bibtex_tools.validate_bibtex(bibtex_text)
+
+
+# ---------------------------------------------------------------------------
+# Public reference data (Aquaculture_Data archive: FAO, OpenAlex, WoRMS,
+# FishBase ...). Open data only, cached outside the repository.
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def sync_reference_data(tables: list[str] | None = None, force: bool = False) -> dict:
+    """Download the latest public reference tables from the Aquaculture_Data
+    archive (GitHub Releases) into a local cache outside this repository.
+    Without tables: FAO aquaculture production, World Bank capture fisheries,
+    OpenAlex research publications, Norwegian salmon prices, UN Comtrade
+    trade, and the WoRMS/FishBase species tables when archived. Unchanged
+    tables are skipped. Run before the lookup tools, and again to refresh."""
+    return reference_data.sync_reference_data(tables, force)
+
+
+@mcp.tool()
+def reference_data_status() -> dict:
+    """Which reference tables are cached, from which archive release and
+    when, with each table's licence."""
+    return reference_data.reference_data_status()
+
+
+@mcp.tool()
+def lookup_aquaculture_production(
+    species: str | None = None,
+    country: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    measure: str = "Q_tlw",
+    environment: str | None = None,
+    group_by: str = "year",
+    limit: int = 50,
+) -> dict:
+    """FAO FishStat aquaculture production totals, for the Introduction or
+    Discussion ("global farmed output of X reached N t in YEAR"). species:
+    common/scientific name, ISSCAAP group (e.g. "seaweeds") or FAO 3-alpha
+    code; country: name or ISO3; measure: Q_tlw (tonnes live weight) or
+    V_USD_1000; group_by: year, country, species, environment or
+    country_year. Check matched_species before quoting a total. Returns the
+    citation page and licence (CC BY-NC-SA: non-commercial, attribute FAO)."""
+    return reference_data.lookup_aquaculture_production(species, country, year_from, year_to, measure, environment,
+                                                        group_by, limit)
+
+
+@mcp.tool()
+def search_reference_publications(
+    query: str,
+    year_from: int | None = None,
+    open_access_only: bool = False,
+    work_type: str | None = None,
+    limit: int = 10,
+) -> dict:
+    """Search recent aquaculture papers and datasets (OpenAlex, from the
+    Aquaculture_Data archive) by words in title and topics. work_type e.g.
+    "article" or "dataset". Candidates only: verify each DOI with
+    resolve_doi_metadata and read the paper before citing; for older work
+    use search_citations."""
+    return reference_data.search_reference_publications(query, year_from, open_access_only, work_type, limit)
+
+
+@mcp.tool()
+def lookup_species_reference(scientific_name: str) -> dict:
+    """WoRMS taxonomy (accepted name, authority) and FishBase biology (max
+    size, growth L∞/K, length-weight a/b by population) for one species, to
+    check names for the Methods and compare your growth with published
+    values. Needs the archive's monthly species tables; says so if they are
+    not available yet."""
+    return reference_data.lookup_species_reference(scientific_name)
 
 
 # ---------------------------------------------------------------------------

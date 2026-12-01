@@ -364,6 +364,53 @@ cited study.
 - `validate_bibtex(bibtex_text)` — parse errors, missing required fields per
   entry type, duplicate keys, entries with no DOI/URL.
 
+### Public reference data (Aquaculture_Data archive)
+
+[Aquaculture_Data](https://github.com/oceanfarm1992-design/Aquaculture_Data)
+collects open public data and keeps weekly snapshots as GitHub Releases. These
+tools download the tables into a local cache **outside this repository**
+(`~/.aquaculture-manuscript-mcp/reference-data`, or `AQUA_REFERENCE_DATA_DIR`)
+and answer lookups from it. No key is needed. To raise GitHub's limit of 60
+requests per hour, set `GITHUB_TOKEN` in the server's environment. Use
+`AQUA_REFERENCE_DATA_REPO` to point at a fork.
+
+- `sync_reference_data(tables=None, force=False)` downloads or refreshes the
+  tables. With no `tables` it fetches the default set:
+  - FAO aquaculture production
+  - World Bank capture fisheries
+  - OpenAlex research publications
+  - Norwegian salmon prices
+  - UN Comtrade trade
+  - the WoRMS and FishBase species tables, once they are archived
+
+  Tables that have not changed are skipped. Big tables such as
+  `eurostat_aquaculture_production` (about 190 MB) are fetched only when you
+  name them in `tables`.
+- `reference_data_status()` lists the cached tables, the release they came
+  from and their licences.
+- `lookup_aquaculture_production(species, country, year_from, year_to, measure, environment, group_by)`
+  returns FAO FishStat totals for the Introduction and Discussion. It also
+  returns:
+  - the species and countries that matched, so you can check a partial name
+    did not catch extra species;
+  - which cells FAO imputed or estimated;
+  - the FAO release to cite.
+- `search_reference_publications(query, year_from, open_access_only, work_type)`
+  searches recent OpenAlex papers and datasets. The results are only
+  candidates: verify each one with `resolve_doi_metadata` before citing it.
+- `lookup_species_reference(scientific_name)` returns:
+  - WoRMS taxonomy and authority;
+  - FishBase maximum size;
+  - growth parameters (L∞, K) and length-weight parameters (a, b) for each
+    population.
+
+  It needs the archive's monthly species tables.
+
+FAO and FishBase data are licensed for **non-commercial use with
+attribution**. Every result carries its source, the page to cite and the
+licence. The archive holds open data only. Your farm records are never sent
+to it, and nothing from the cache is committed here.
+
 ### Real statistics (scipy/statsmodels — the model never computes a p-value itself)
 
 - `descriptive_stats`, `check_normality` (Shapiro-Wilk), `check_variance_homogeneity` (Levene's).
