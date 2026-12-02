@@ -15,14 +15,19 @@ from __future__ import annotations
 
 from mcp.server.fastmcp import FastMCP
 
-from aquaculture_manuscript_mcp import agents, integrity, journals, llm_client, pipeline, research_agents
+from aquaculture_manuscript_mcp import agents, integrity, journals, llm_client, pipeline, research_agents, species_groups
 from aquaculture_manuscript_mcp.tools import (
     bibtex_tools,
     calculators,
     citations,
     docx_export,
     farm_data,
+    figures,
+    models,
+    planning,
     power as power_tool,
+    reference_data,
+    research_documents,
     research_workspace,
     statistics as statistics_tool,
     water_quality,
@@ -412,6 +417,78 @@ def validate_bibtex(bibtex_text: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Public reference data (Aquaculture_Data archive: FAO, OpenAlex, WoRMS,
+# FishBase ...). Open data only, cached outside the repository.
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def sync_reference_data(tables: list[str] | None = None, force: bool = False) -> dict:
+    """Download the latest public reference tables from the Aquaculture_Data
+    archive (GitHub Releases) into a local cache outside this repository.
+    Without tables: FAO aquaculture production, World Bank capture fisheries,
+    OpenAlex research publications, Norwegian salmon prices, UN Comtrade
+    trade, and the WoRMS/FishBase species tables when archived. Unchanged
+    tables are skipped. Run before the lookup tools, and again to refresh."""
+    return reference_data.sync_reference_data(tables, force)
+
+
+@mcp.tool()
+def reference_data_status() -> dict:
+    """Which reference tables are cached, from which archive release and
+    when, with each table's licence."""
+    return reference_data.reference_data_status()
+
+
+@mcp.tool()
+def lookup_aquaculture_production(
+    species: str | None = None,
+    country: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    measure: str = "Q_tlw",
+    environment: str | None = None,
+    group_by: str = "year",
+    limit: int = 50,
+) -> dict:
+    """FAO FishStat aquaculture production totals, for the Introduction or
+    Discussion ("global farmed output of X reached N t in YEAR"). species:
+    common/scientific name, ISSCAAP group (e.g. "seaweeds") or FAO 3-alpha
+    code; country: name or ISO3; measure: Q_tlw (tonnes live weight) or
+    V_USD_1000; group_by: year, country, species, environment or
+    country_year. Check matched_species before quoting a total. Returns the
+    citation page and licence (CC BY-NC-SA: non-commercial, attribute FAO)."""
+    return reference_data.lookup_aquaculture_production(species, country, year_from, year_to, measure, environment,
+                                                        group_by, limit)
+
+
+@mcp.tool()
+def search_reference_publications(
+    query: str,
+    year_from: int | None = None,
+    open_access_only: bool = False,
+    work_type: str | None = None,
+    limit: int = 10,
+) -> dict:
+    """Search recent aquaculture papers and datasets (OpenAlex, from the
+    Aquaculture_Data archive) by words in title and topics. work_type e.g.
+    "article" or "dataset". Candidates only: verify each DOI with
+    resolve_doi_metadata and read the paper before citing; for older work
+    use search_citations."""
+    return reference_data.search_reference_publications(query, year_from, open_access_only, work_type, limit)
+
+
+@mcp.tool()
+def lookup_species_reference(scientific_name: str) -> dict:
+    """WoRMS taxonomy (accepted name, authority) and FishBase biology (max
+    size, growth L∞/K, length-weight a/b by population) for one species, to
+    check names for the Methods and compare your growth with published
+    values. Needs the archive's monthly species tables; says so if they are
+    not available yet."""
+    return reference_data.lookup_species_reference(scientific_name)
+
+
+# ---------------------------------------------------------------------------
 # Real statistics — scipy/statsmodels compute every number; the model only
 # interprets the result. Never ask a model to compute a p-value itself.
 # ---------------------------------------------------------------------------
@@ -556,12 +633,44 @@ def _maybe_save(project_dir: str, name: str, result: dict, inputs: dict) -> dict
     return result
 
 
+_ROLES_DOC = (
+    "column_roles maps roles to the file's column names. Roles: date, unit (cage, tank, pond, "
+    "longline, raft, rack, bag, nursery table...), species, batch, event (stocking/harvest/outplant "
+    "...; starts a new production cycle), temperature_c, salinity_ppt, do_mg_l, ph, light_par, "
+    "nitrate_mg_l, phosphate_mg_l, ammonia_mg_l, chlorophyll_a_ug_l, turbidity_ntu, alkalinity, "
+    "feed_kg (fed culture only), mortality_count, individual_weight_g, length_mm, area_cm2, "
+    "unit_biomass_kg, stock_count, stocking_density_kg_m3, cost. Older names cage, abw_g, "
+    "fish_count, biomass_kg are still accepted."
+)
+
+
+@mcp.tool()
+def list_species_groups(group: str | None = None) -> dict:
+    """Groups of cultured organisms — finfish, crustaceans, bivalves,
+    gastropods, cephalopods, echinoderms (sea cucumber, urchin), seaweeds,
+    microalgae, corals, sponges, other — with their usual culture units,
+    growth measures, whether they are fed (FCR applicable), how losses are
+    recorded, key environmental variables and welfare notes. Use it to
+    choose metrics before analysing a new organism's data."""
+    return species_groups.list_species_groups(group)
+
+
+@mcp.tool()
+def calculate_growth_rates(initial_value: float, final_value: float, days: float, measure: str = "weight") -> dict:
+    """Specific (relative) growth rate %/day, absolute growth per day and
+    total change for any size measure: "weight", "biomass" (seaweed RGR),
+    "length" (shell, carapace), "area" (coral), "cell_density" (microalgae)
+    or "other"."""
+    return calculators.calculate_growth_rates(initial_value, final_value, days, measure)
+
+
 @mcp.tool()
 def suggest_column_roles(path: str, sheet: str | None = None) -> dict:
-    """Guess which spreadsheet column is the date, cage, species,
-    temperature, DO, salinity, feed, mortality, ABW, fish count, etc., from
-    column names. A starting point only: confirm every mapping and unit with
-    the user before passing it as column_roles to the analysis tools."""
+    """Guess which spreadsheet column is the date, culture unit, species,
+    event, temperature, salinity, DO, light, nutrients, chlorophyll-a, feed,
+    losses, individual weight, length, area, unit biomass, stock count, etc.,
+    from column names. A starting point only: confirm every mapping and unit
+    with the user before passing it as column_roles to the analysis tools."""
     return farm_data.suggest_column_roles(path, sheet)
 
 
@@ -572,30 +681,33 @@ def profile_dataset(path: str, sheet: str | None = None) -> dict:
     return farm_data.profile_dataset(path, sheet)
 
 
-@mcp.tool()
+@mcp.tool(
+    description=(
+        "Quality report for farm records of any cultured organism: missing values, duplicate and "
+        "conflicting unit-day rows, physically implausible values, extreme outliers, date gaps, a "
+        "growth measure falling within a production cycle (incl. likely unit errors), restocking and "
+        "cycle events. Every example carries its spreadsheet row number. Pass project_dir to save the "
+        "report into the research project. " + _ROLES_DOC
+    )
+)
 def check_data_quality(
     path: str, column_roles: dict[str, str], sheet: str | None = None, project_dir: str = ""
 ) -> dict:
-    """Quality report for farm records: missing values, duplicate and
-    conflicting cage-day rows, physically implausible values, extreme
-    outliers, date gaps, ABW drops between samplings, fish counts rising
-    without restocking. column_roles maps canonical roles (date, cage,
-    species, temperature_c, salinity_ppt, do_mg_l, ph, feed_kg,
-    mortality_count, abw_g, fish_count, stocking_density_kg_m3, biomass_kg,
-    cost, batch) to the file's column names. Pass project_dir to save the
-    report into the research project."""
     result = farm_data.check_data_quality(path, column_roles, sheet)
     return _maybe_save(project_dir, "data_quality", result, {"path": path, "column_roles": column_roles})
 
 
 @mcp.tool()
 def compute_performance_metrics(
-    path: str, column_roles: dict[str, str], sheet: str | None = None, project_dir: str = ""
+    path: str, column_roles: dict[str, str], sheet: str | None = None, project_dir: str = "",
+    growth_measure: str | None = None,
 ) -> dict:
-    """Per-cage and per-sampling-interval SGR, biomass-corrected FCR and
-    survival from raw farm records, with the cleaning steps applied listed
-    in cleaning_log. Pass project_dir to save the output."""
-    result = farm_data.compute_performance_metrics(path, column_roles, sheet)
+    """Per-production-cycle, per-unit and per-sampling-interval growth
+    (specific and absolute rate on individual_weight_g, unit_biomass_kg,
+    area_cm2 or length_mm — first available unless growth_measure is given),
+    FCR (fed culture only) and survival (when stock is counted). Cleaning
+    steps are listed in cleaning_log. Pass project_dir to save the output."""
+    result = farm_data.compute_performance_metrics(path, column_roles, sheet, growth_measure)
     return _maybe_save(project_dir, "performance_metrics", result, {"path": path, "column_roles": column_roles})
 
 
@@ -607,16 +719,18 @@ def discover_research_opportunities(
     high_temperature_threshold_c: float | None = None,
     max_lag_days: int = 7,
     project_dir: str = "",
+    growth_measure: str | None = None,
 ) -> dict:
     """Scan validated farm records for candidate research questions: thermal
-    stress and mortality (with time lags), species survival, temperature vs
-    growth and FCR, seasonal variation, temperature x DO/salinity
-    interaction, stocking density vs growth. Each candidate carries its
-    computed evidence, data sufficiency, likely confounders and next step.
-    All are observational associations, not findings. Supply
+    stress and losses (with time lags), species survival, temperature vs
+    growth and FCR, other environmental drivers of growth (light, nutrients,
+    chlorophyll-a, salinity, DO...), seasonal variation, environmental
+    conditions vs losses, stocking density vs growth. Each candidate carries
+    its computed evidence, data sufficiency, likely confounders and next
+    step. All are observational associations, not findings. Supply
     high_temperature_threshold_c from the user or literature if available."""
     result = farm_data.discover_research_opportunities(
-        path, column_roles, sheet, high_temperature_threshold_c, max_lag_days
+        path, column_roles, sheet, high_temperature_threshold_c, max_lag_days, growth_measure
     )
     return _maybe_save(
         project_dir,
@@ -640,7 +754,7 @@ def calculate_sample_size(
     power: float = 0.8,
     k_groups: int = 2,
 ) -> dict:
-    """Experimental units (cages/tanks) needed per group. test:
+    """Experimental units (cages, tanks, lines, racks...) needed per group. test:
     "two_sample_t" (effect_size = Cohen's d) or "one_way_anova" (Cohen's f).
     effect_size_source is required: pilot data, farm records or a cited study."""
     return power_tool.calculate_sample_size(test, effect_size, effect_size_source, alpha, power, k_groups)
@@ -722,6 +836,249 @@ def get_project_status(project_dir: str) -> dict:
     """Datasets, analyses, references, documents, gate status and audit-trail
     size for a research project."""
     return research_workspace.get_project_status(project_dir)
+
+
+@mcp.tool()
+def import_pasted_table(project_dir: str, csv_text: str, filename: str, description: str) -> dict:
+    """Save table data the user pasted into the chat (as CSV text) into the
+    project's data/raw with a checksum, so the analysis tools can read it.
+    Use this when the user's client gives no file path (e.g. a pasted table)."""
+    return research_workspace.import_pasted_table(project_dir, csv_text, filename, description)
+
+
+@mcp.tool()
+def apply_data_corrections(
+    project_dir: str, raw_file: str, corrections: list[dict], user_confirmation: str, sheet: str | None = None
+) -> dict:
+    """Write a corrected copy of a registered raw dataset to data/processed
+    (the raw file is never changed) and log every change. corrections:
+    [{"row": <row number from check_data_quality>, "column": ..., "new_value": ...
+    or null, "reason": ...}] or [{"row": n, "action": "drop", "reason": ...}].
+    Only after the user approved these exact corrections; quote them in
+    user_confirmation."""
+    return research_workspace.apply_data_corrections(project_dir, raw_file, corrections, user_confirmation, sheet)
+
+
+@mcp.tool()
+def export_analysis_table(
+    path: str,
+    column_roles: dict[str, str],
+    output_path: str,
+    level: str = "interval",
+    sheet: str | None = None,
+    temperature_lags: list[int] | None = None,
+    growth_measure: str | None = None,
+) -> dict:
+    """Write an analysis-ready CSV from farm records at level "daily"
+    (unit-days with day_index, cycle, mortality_rate_pct, log_stock_count,
+    season, optional lagged temperature columns), "interval" (unit x
+    sampling interval: growth rates, FCR for fed culture, mean environment)
+    or "cycle" (unit x production cycle). Feed it to the model, effect-size
+    and figure tools."""
+    return farm_data.export_analysis_table(path, column_roles, output_path, level, sheet, temperature_lags, growth_measure)
+
+
+# ---------------------------------------------------------------------------
+# Models for repeated measures within culture units (Phase 2)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def fit_mixed_model(
+    table_path: str,
+    response: str,
+    fixed_effects: list[str],
+    group: str,
+    categorical: list[str] | None = None,
+    interactions: list[list[str]] | None = None,
+    quadratic: list[str] | None = None,
+    sheet: str | None = None,
+) -> dict:
+    """Linear mixed model with a random intercept per group (the culture
+    unit: cage, tank, line, rack...), REML. For continuous repeated measures
+    such as interval growth rate or FCR. Text
+    columns are treated as categorical automatically. interactions: pairs of
+    fixed effects, e.g. [["mean_temperature_c", "species"]]. quadratic:
+    fixed effects to add a squared term for."""
+    return models.fit_mixed_model(table_path, response, fixed_effects, group, categorical, interactions, quadratic, sheet)
+
+
+@mcp.tool()
+def fit_gee_model(
+    table_path: str,
+    response: str,
+    fixed_effects: list[str],
+    group: str,
+    family: str = "gaussian",
+    time: str | None = None,
+    correlation: str | None = None,
+    offset: str | None = None,
+    categorical: list[str] | None = None,
+    interactions: list[list[str]] | None = None,
+    quadratic: list[str] | None = None,
+    sheet: str | None = None,
+) -> dict:
+    """GEE for repeated measures within culture units, robust SEs
+    (bias-reduced when fewer than 40 units). For daily loss counts use
+    family="poisson", offset="log_stock_count", time="day_index" (AR(1)
+    correlation) on a daily table from export_analysis_table; coefficients
+    then come with rate ratios."""
+    return models.fit_gee_model(table_path, response, fixed_effects, group, family, time, correlation, offset,
+                                categorical, interactions, quadratic, sheet)
+
+
+@mcp.tool()
+def estimate_effect_size_from_records(
+    table_path: str,
+    response: str,
+    unit_column: str,
+    minimum_important_difference: float,
+    difference_rationale: str,
+    group_column: str | None = None,
+    k_groups: int = 2,
+    sheet: str | None = None,
+) -> dict:
+    """Effect size for planning a trial from the farm's own between-unit
+    variation (d = minimum important difference / SD of unit means; also
+    Cohen's f for k groups). Returns an effect_size_source string to pass
+    to calculate_sample_size. The minimum important difference is the
+    user's judgement, explained in difference_rationale."""
+    return models.estimate_effect_size_from_records(table_path, response, unit_column, minimum_important_difference,
+                                                    difference_rationale, group_column, k_groups, sheet)
+
+
+# ---------------------------------------------------------------------------
+# Feasibility and documents (Phases 3-4)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def plan_trial_resources(
+    treatments: int,
+    units_per_treatment: int,
+    duration_days: int,
+    individuals_per_unit: int | None = None,
+    initial_weight_g: float | None = None,
+    expected_final_weight_g: float | None = None,
+    expected_survival_pct: float | None = None,
+    expected_survival_source: str | None = None,
+    initial_biomass_per_unit_kg: float | None = None,
+    expected_final_biomass_per_unit_kg: float | None = None,
+    expected_final_biomass_source: str | None = None,
+    expected_fcr: float | None = None,
+    expected_fcr_source: str | None = None,
+    sampled_per_unit_per_event: int = 0,
+    sampling_events: int = 0,
+    spare_stock_pct: float = 10.0,
+    unit_volume_m3: float | None = None,
+    unit_length_m: float | None = None,
+    feed_cost_per_kg: float | None = None,
+    feed_cost_source: str | None = None,
+    stock_cost_per_individual: float | None = None,
+    stock_cost_per_kg: float | None = None,
+    stock_cost_source: str | None = None,
+    currency: str | None = None,
+) -> dict:
+    """Stock, culture units, biomass, density (per m³ or per m of line) and,
+    for fed culture, feed that a trial needs, plus costs when unit costs with
+    sources are given. Describe stocking EITHER by individuals
+    (individuals_per_unit, initial/expected final weight, expected survival:
+    fish, shrimp, abalone, oysters, sea cucumbers, coral fragments) OR by
+    biomass (initial/expected final biomass per unit: seaweed seed per line,
+    mussel seed per rope). Give expected_fcr only for fed culture. Every
+    expected value needs its source (e.g. compute_performance_metrics on the
+    farm's own records)."""
+    return planning.plan_trial_resources(
+        treatments, units_per_treatment, duration_days, individuals_per_unit, initial_weight_g, expected_final_weight_g,
+        expected_survival_pct, expected_survival_source, initial_biomass_per_unit_kg, expected_final_biomass_per_unit_kg,
+        expected_final_biomass_source, expected_fcr, expected_fcr_source, sampled_per_unit_per_event, sampling_events,
+        spare_stock_pct, unit_volume_m3, unit_length_m, feed_cost_per_kg, feed_cost_source, stock_cost_per_individual,
+        stock_cost_per_kg, stock_cost_source, currency,
+    )
+
+
+@mcp.tool()
+def export_research_design_document(
+    output_path: str, title: str, sections: dict[str, str], project_dir: str = "", version_note: str | None = None
+) -> dict:
+    """Research Design Document (.docx) for gate G2. sections keys:
+    research_question, hypotheses, study_type, experimental_unit,
+    treatments_and_control, replication_and_sample_size,
+    randomisation_and_blocking, sampling_schedule, response_variables,
+    statistical_analysis_plan, threats_to_validity, data_management,
+    ethics_and_permits, resources_and_feasibility. Missing sections are
+    printed as NOT YET PROVIDED and listed. With project_dir, the gate
+    decision record is appended."""
+    history = None
+    if project_dir:
+        import json
+        from pathlib import Path
+
+        history = json.loads((Path(project_dir) / "decisions.json").read_text(encoding="utf-8"))
+    return research_documents.export_research_design_document(output_path, title, sections, history, version_note)
+
+
+@mcp.tool()
+def export_research_proposal(
+    output_path: str,
+    title: str,
+    sections: dict[str, str],
+    authors: list[str] | None = None,
+    gantt: list[dict] | None = None,
+    total_months: int | None = None,
+    budget: list[dict] | None = None,
+    currency: str | None = None,
+    references: list[str] | None = None,
+) -> dict:
+    """Full research proposal (.docx): title + 21 sections (abstract,
+    introduction, problem_statement, justification, literature_review,
+    research_gap, research_questions, objectives, hypotheses,
+    conceptual_framework, materials_methods, study_design,
+    sampling_and_sample_size, data_collection, statistical_analysis_plan,
+    ethics, expected_results, limitations, work_plan, budget,
+    references_appendices). gantt: [{task, start_month, end_month}] drawn as
+    a month grid. budget: [{item, quantity, unit, unit_cost (or null),
+    source}] with totals computed; lines without unit_cost mark the total
+    incomplete."""
+    return research_documents.export_research_proposal(output_path, title, sections, authors, gantt, total_months, budget, currency, references)
+
+
+@mcp.tool()
+def export_analysis_plan_xlsx(output_path: str, title: str, rows: list[dict]) -> dict:
+    """Statistical analysis plan as an Excel sheet, one row per hypothesis
+    (hypothesis_id, hypothesis, response, predictors, experimental_unit,
+    model, assumption_checks, alpha, multiple_comparisons, missing_data, notes)."""
+    return research_documents.export_analysis_plan_xlsx(output_path, title, rows)
+
+
+@mcp.tool()
+def make_figure(
+    table_path: str,
+    kind: str,
+    x: str,
+    y: str,
+    output_path: str,
+    group: str | None = None,
+    title: str | None = None,
+    xlabel: str | None = None,
+    ylabel: str | None = None,
+    resample: str | None = None,
+    sheet: str | None = None,
+) -> dict:
+    """300-dpi PNG figure from an analysis table: "line" (over time, per
+    group; resample="W"/"M" for weekly/monthly means), "scatter", "mean_bar"
+    (mean ± SD with n per bar) or "box". Returns n per group for the caption.
+    For mean_bar/box each row is one observation: aggregate to one row per
+    culture unit (the experimental unit) first."""
+    return figures.make_figure(table_path, kind, x, y, output_path, group, title, xlabel, ylabel, resample, sheet)
+
+
+@mcp.tool()
+def export_presentation_pptx(output_path: str, title: str, subtitle: str, slides: list[dict]) -> dict:
+    """Slide deck (.pptx, 16:9) for conference or management presentations.
+    slides: [{title, bullets: [...], image_path (optional PNG from
+    make_figure), notes (optional speaker notes)}]."""
+    return research_documents.export_presentation_pptx(output_path, title, subtitle, slides)
 
 
 def main() -> None:

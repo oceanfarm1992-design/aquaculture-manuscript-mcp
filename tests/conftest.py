@@ -8,15 +8,15 @@ import pytest
 
 COLUMN_ROLES = {
     "date": "Date",
-    "cage": "Cage",
+    "unit": "Cage",
     "species": "Species",
     "temperature_c": "Temp (C)",
     "salinity_ppt": "Salinity",
     "do_mg_l": "DO (mg/L)",
     "feed_kg": "Feed (kg)",
     "mortality_count": "Mortality",
-    "abw_g": "ABW (g)",
-    "fish_count": "Fish count",
+    "individual_weight_g": "ABW (g)",
+    "stock_count": "Fish count",
 }
 
 

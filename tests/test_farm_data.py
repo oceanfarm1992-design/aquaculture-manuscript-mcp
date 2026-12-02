@@ -11,7 +11,7 @@ from conftest import build_farm_frame
 def test_suggest_column_roles_matches_common_names(farm_csv, column_roles):
     result = farm_data.suggest_column_roles(farm_csv)
     suggested = result["suggested_column_roles"]
-    for role in ("date", "cage", "species", "temperature_c", "do_mg_l", "feed_kg", "mortality_count", "abw_g", "fish_count", "salinity_ppt"):
+    for role in ("date", "unit", "species", "temperature_c", "do_mg_l", "feed_kg", "mortality_count", "individual_weight_g", "stock_count", "salinity_ppt"):
         assert suggested.get(role) == column_roles[role], role
 
 
@@ -35,8 +35,8 @@ def test_quality_check_finds_every_planted_problem(farm_csv, column_roles):
     checks = {i["check"] for i in q["issues"]}
     assert "implausible_value" in checks
     assert "exact_duplicate_rows" in checks
-    assert "conflicting_cage_date_rows" in checks
-    assert "abw_decrease" in checks
+    assert "conflicting_unit_date_rows" in checks
+    assert "measure_decrease" in checks
     implausible = next(i for i in q["issues"] if i["check"] == "implausible_value")
     assert implausible["examples"][0]["temperature_c"] == 99.0
     json.dumps(q)
@@ -52,11 +52,12 @@ def test_unknown_role_or_column_rejected(farm_csv):
 def test_sampling_interval_sgr_matches_formula(farm_csv, column_roles):
     m = farm_data.compute_performance_metrics(farm_csv, column_roles)
     iv = m["intervals"][0]
-    expected = (math.log(iv["abw_end_g"]) - math.log(iv["abw_start_g"])) / iv["days"] * 100
+    expected = (math.log(iv["end_value"]) - math.log(iv["start_value"])) / iv["days"] * 100
+    assert iv["growth_measure"] == "individual_weight_g"
     assert iv["sgr"] == pytest.approx(expected)
     assert iv["days"] == 30
     assert m["cleaning_log"]["exact_duplicate_rows_dropped"] == 1
-    assert m["cleaning_log"]["duplicate_cage_date_rows_dropped_keep_first"] == 1
+    assert m["cleaning_log"]["duplicate_unit_date_rows_dropped_keep_first"] == 1
     assert m["cleaning_log"]["implausible_values_set_to_missing"] == {"temperature_c": 1}
     assert any("fcr" in r for r in m["intervals"])
     json.dumps(m)
@@ -108,6 +109,7 @@ def _restocked_farm(tmp_path):
                          "Fish count": fish})
     path = tmp_path / "restock.csv"
     pd.DataFrame(rows).to_csv(path, index=False)
+    # Deliberately the OLD role names (cage, abw_g, fish_count): they must keep working.
     roles = {"date": "Date", "cage": "Cage", "species": "Species", "temperature_c": "Temp (C)",
              "feed_kg": "Feed (kg)", "mortality_count": "Mortality", "abw_g": "ABW (g)", "fish_count": "Fish count"}
     return str(path), roles
@@ -118,17 +120,17 @@ def test_restocking_splits_production_cycles(tmp_path):
     harvested and restocked, because metrics spanned the restock."""
     path, roles = _restocked_farm(tmp_path)
     m = farm_data.compute_performance_metrics(path, roles)
-    assert m["cleaning_log"]["production_cycles_per_cage"] == {"C1": 3, "C2": 3}
+    assert m["cleaning_log"]["production_cycles_per_unit"] == {"C1": 3, "C2": 3}
     complete = [c for c in m["cycles"] if c["complete"]]
-    assert len(complete) == 2  # middle cycle of each cage
+    assert len(complete) == 2  # middle cycle of each unit
     for c in complete:
         assert c["survival_pct"] == pytest.approx((1 - 300 / 1000) * 100)
         assert c["sgr"] == pytest.approx(1.0, rel=1e-3)
-    assert all(iv["abw_end_g"] > iv["abw_start_g"] for iv in m["intervals"])  # no interval crosses a restock
-    assert all(0 <= c["mean_survival_pct"] <= 100 for c in m["per_cage"])
+    assert all(iv["end_value"] > iv["start_value"] for iv in m["intervals"])  # no interval crosses a restock
+    assert all(0 <= c["mean_survival_pct"] <= 100 for c in m["per_unit"])
     # cycle FCR is total feed / total gain over the cycle's intervals
     for c in complete:
-        ivs = [iv for iv in m["intervals"] if iv["cage"] == c["cage"] and iv["cycle"] == c["cycle"]]
+        ivs = [iv for iv in m["intervals"] if iv["unit"] == c["unit"] and iv["cycle"] == c["cycle"]]
         assert c["fcr"] == pytest.approx(sum(iv["feed_kg"] for iv in ivs) / sum(iv["adjusted_biomass_gain_kg"] for iv in ivs))
 
 
@@ -144,7 +146,7 @@ def test_fcr_left_undefined_when_gain_is_near_zero(tmp_path):
     assert all(iv["fcr"] is None or iv["fcr"] < 100 for iv in m["intervals"])
     q = farm_data.check_data_quality(path, roles)
     checks = {i["check"] for i in q["issues"]}
-    assert "abw_decrease" not in checks  # the restock reset is not an ABW drop
+    assert "measure_decrease" not in checks  # the restock reset is not a growth drop
     assert "restocking_detected" in checks
 
 
@@ -155,7 +157,7 @@ def test_abw_entered_in_kg_is_flagged_as_unit_error(tmp_path):
     df.loc[idx, "ABW (g)"] = df.loc[idx, "ABW (g)"] / 1000
     df.to_csv(path, index=False)
     q = farm_data.check_data_quality(path, roles)
-    assert any(i["check"] == "abw_possible_unit_error" for i in q["issues"])
+    assert any(i["check"] == "measure_possible_unit_error" for i in q["issues"])
 
 
 def test_unsupported_file_type(tmp_path):

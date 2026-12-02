@@ -144,6 +144,39 @@ def calculate_sgr(initial_weight_g: float, final_weight_g: float, days: float) -
     }
 
 
+GROWTH_MEASURE_KINDS = ("weight", "biomass", "length", "area", "cell_density", "other")
+
+
+def calculate_growth_rates(initial_value: float, final_value: float, days: float, measure: str = "weight") -> dict:
+    """Growth rates for any measured size, so the same calculation serves
+    fish weight, seaweed fresh biomass (where it is usually called relative
+    growth rate, RGR), shell length, coral area or microalgal cell density.
+
+    specific (relative) growth rate (%/day) = (ln final - ln initial) / days x 100
+    absolute growth rate (units/day)        = (final - initial) / days
+    total change (%)                        = (final - initial) / initial x 100
+    """
+    if measure not in GROWTH_MEASURE_KINDS:
+        raise ValueError(f"measure must be one of {GROWTH_MEASURE_KINDS}")
+    if initial_value <= 0 or final_value <= 0:
+        raise ValueError("values must be positive (natural log is undefined for <= 0)")
+    if days <= 0:
+        raise ValueError("days must be positive")
+    note = None
+    if measure == "length":
+        note = "Specific growth rate on length is not comparable with SGR on weight (length scales roughly with the cube root of weight); report absolute growth (mm/day) as well."
+    elif measure == "biomass":
+        note = "For seaweeds this is the relative growth rate (RGR). Biomass of a whole unit also reflects losses and harvests — check no harvest fell inside the interval."
+    return {
+        "measure": measure,
+        "specific_growth_rate_percent_per_day": (math.log(final_value) - math.log(initial_value)) / days * 100,
+        "absolute_growth_per_day": (final_value - initial_value) / days,
+        "total_change_percent": (final_value - initial_value) / initial_value * 100,
+        "formula": "specific rate (%/day) = (ln final - ln initial) / days x 100",
+        "note": note,
+    }
+
+
 def calculate_stocking_density(
     biomass_kg: float,
     volume_m3: float | None = None,

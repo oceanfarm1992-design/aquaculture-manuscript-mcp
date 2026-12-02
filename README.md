@@ -201,10 +201,10 @@ proposal, G4 publication). Full design: [docs/research-intelligence-system.md](d
 | Phase | Agent prompts | What backs them |
 |---|---|---|
 | 0 | `research-director` | project workspace + every agent |
-| 1 — research intelligence | `data-intelligence-agent`, `opportunity-discovery-agent`, `literature-review-agent` | farm-data tools, CrossRef, reference library (built and tested) |
-| 2 — research design | `question-hypothesis-agent`, `statistical-analysis-agent`, `experimental-design-agent`, `methodology-agent` | statistics + sample-size/power tools |
-| 3 — proposal | `feasibility-agent`, `proposal-writing-agent`, `ethics-validation-agent` | calculators, docx export, integrity check |
-| 4 — publication | `publication-agent` | the six manuscript agents above |
+| 1 — research intelligence | `data-intelligence-agent`, `opportunity-discovery-agent`, `literature-review-agent` | farm-data tools, approved corrections, CrossRef, reference library |
+| 2 — research design | `question-hypothesis-agent`, `statistical-analysis-agent`, `experimental-design-agent`, `methodology-agent` | GEE and mixed models, effect size from farm records, sample size, design document, analysis plan |
+| 3 — proposal | `feasibility-agent`, `proposal-writing-agent`, `ethics-validation-agent` | resource planner, 22-part proposal (.docx) with Gantt and budget, integrity check |
+| 4 — publication | `publication-agent` | the six manuscript agents, figures, slides |
 
 Two starting points: **Workflow A** (question first, e.g. heat stress in
 Sobaity, Shaam and Gabit) and **Workflow B** (data first: upload years of
@@ -213,34 +213,99 @@ as observational: the system reports candidate associations with data
 sufficiency and confounders, and recommends a controlled study when a
 question is causal.
 
-Worked run on synthetic cage-farm records: [examples/cage_farm_phase1](examples/cage_farm_phase1/README.md).
+Worked run, from synthetic cage-farm records to a research proposal: [examples/cage_farm_workflow](examples/cage_farm_workflow/README.md).
+
+**Giving it your data.** The tools read files on the computer running the
+server, so give a path (e.g. `D:\farm\records.xlsx`). If your client only lets
+you attach or paste a table, paste it as CSV and the Director saves it into
+the project with `import_pasted_table`.
+
+### Not only fish
+
+The research system covers every cultured group: finfish, crustaceans and
+other marine arthropods, bivalves, gastropods, cephalopods, echinoderms (sea
+cucumbers, urchins), seaweeds, microalgae, corals, sponges and others.
+`list_species_groups` gives, for each group, the usual culture units, how
+growth is measured, whether it is fed (so whether FCR applies), how losses
+are recorded, the key environmental variables and welfare notes.
+
+| Group | Typical unit | Growth measured as | FCR? |
+|---|---|---|---|
+| Finfish, crustaceans, gastropods, cephalopods | cage, tank, pond, raceway | individual weight (and length) | yes |
+| Bivalves | longline, raft, rack, bag | shell length, whole weight, biomass per bag | no (open water) |
+| Sea cucumbers, urchins | pond, pen, tank, IMTA | individual weight, test diameter | only if fed |
+| Seaweeds | longline, raft, net, tank | fresh biomass per line (RGR) | no |
+| Corals | nursery table or tree, tank | fragment area, extension, buoyant weight | no |
+| Microalgae | photobioreactor, raceway | biomass or cell density | no |
+
+Species-specific thresholds are never assumed: they come from you or a
+verified reference.
 
 ### Farm-data tools (Phase 1)
 
-Every analysis tool takes a `column_roles` mapping from canonical roles
-(`date`, `cage`, `species`, `temperature_c`, `salinity_ppt`, `do_mg_l`, `ph`,
-`feed_kg`, `mortality_count`, `abw_g`, `fish_count`,
-`stocking_density_kg_m3`, `biomass_kg`, `cost`, `batch`) to your file's own
-column names, so any spreadsheet layout works. Excel and CSV are supported.
+Every analysis tool takes a `column_roles` mapping from roles to your file's
+own column names, so any spreadsheet layout works (Excel and CSV):
+
+- **identity:** `date`, `unit` (cage, tank, pond, longline, raft, rack, bag,
+  nursery table, bioreactor), `species`, `batch`, `event` (stocking, harvest,
+  partial harvest, outplant, transfer, grading: these start a new production cycle)
+- **environment:** `temperature_c`, `salinity_ppt`, `do_mg_l`, `ph`, `light_par`,
+  `nitrate_mg_l`, `phosphate_mg_l`, `ammonia_mg_l`, `chlorophyll_a_ug_l`,
+  `turbidity_ntu`, `alkalinity`, `stocking_density_kg_m3`
+- **stock and growth:** `individual_weight_g`, `length_mm`, `area_cm2`,
+  `unit_biomass_kg`, `stock_count`, `mortality_count`, `feed_kg` (fed culture only), `cost`
+
+Older names (`cage`, `abw_g`, `fish_count`, `biomass_kg`) still work.
 
 - `suggest_column_roles(path)` — guesses the mapping from column names; confirm it before use.
 - `profile_dataset(path)` — rows, types, missing values, duplicates, date ranges.
 - `check_data_quality(path, column_roles)` — implausible values, conflicting
-  cage-day rows, gaps, ABW drops, likely kg-for-g entries, restocking events.
-- `compute_performance_metrics(path, column_roles)` — SGR, biomass-corrected
-  FCR and survival per sampling interval and per production cycle. A rise in
-  fish count starts a new cycle, so nothing is computed across a restock.
+  unit-day rows, gaps, falls in the growth measure (incl. likely unit errors such
+  as kg entered for g, or a harvest not recorded as an event), restocking and cycle events.
+- `compute_performance_metrics(path, column_roles, growth_measure=None)` —
+  specific and absolute growth rate on the chosen measure, FCR (fed culture
+  only) and survival (counted stock), per sampling interval and per production
+  cycle. Nothing is computed across a restock, harvest or outplant.
 - `discover_research_opportunities(path, column_roles, high_temperature_threshold_c=None)`
-  — thermal stress vs mortality (with lags), species survival, temperature
-  vs SGR and FCR, seasonal variation, temperature × DO/salinity, density vs
+  — thermal stress vs losses (with lags), species survival, temperature vs
+  growth and FCR, other environmental drivers of growth (light, nutrients,
+  chlorophyll-a, ...), seasonal variation, environment vs losses, density vs
   growth, each with evidence, data sufficiency and confounders.
+- `calculate_growth_rates(initial, final, days, measure)` — specific/relative and
+  absolute growth for weight, biomass (seaweed RGR), length, area or cell density.
 
 The analysis tools accept `project_dir` to save their output into a research project.
+
+- `export_analysis_table(path, column_roles, output_path, level)` — analysis-ready
+  CSV at `daily` (with `day_index`, `log_stock_count`, cycle, season, optional
+  lagged temperature), `interval` or `cycle` level.
+
+### Models, effect size and planning (Phases 2–3)
+
+- `fit_gee_model` — repeated measures within culture units; Poisson with
+  `log_stock_count` offset for daily losses (rate ratios), AR(1) over
+  `day_index`, bias-reduced robust SEs with few units.
+- `fit_mixed_model` — random intercept per unit for interval/cycle outcomes.
+- `estimate_effect_size_from_records` — effect size from between-unit
+  variation and your minimum important difference, ready for `calculate_sample_size`.
+- `plan_trial_resources` — stock by individuals (fish, shrimp, oysters, coral
+  fragments) or by biomass (seaweed seed per line), units, density per m³ or per
+  m of line, feed only for fed culture; costs only from unit costs you supply
+  with a source.
+
+### Research documents
+
+- `export_research_design_document` — the G2 design document (.docx).
+- `export_research_proposal` — 22-part proposal (.docx) with a Gantt chart and
+  a budget table whose totals are computed; uncosted lines mark it incomplete.
+- `export_analysis_plan_xlsx`, `make_figure` (300-dpi PNG), `export_presentation_pptx`.
+- Missing sections are printed as **NOT YET PROVIDED** and listed, never filled in.
 
 ### Research project workspace
 
 `create_research_project`, `register_dataset` (raw data copied unchanged with
-SHA-256), `save_analysis`, `add_verified_reference` (CrossRef-resolved only),
+SHA-256), `import_pasted_table`, `apply_data_corrections` (by row number, with
+your quoted approval; writes a corrected copy), `save_analysis`, `add_verified_reference` (CrossRef-resolved only),
 `list_references`, `record_gate_decision` (approval needs the user's quoted
 decision), `log_claim` (audit trail; needs a source), `get_project_status`.
 
@@ -298,6 +363,53 @@ cited study.
   source to check against instead of relying on model memory.
 - `validate_bibtex(bibtex_text)` — parse errors, missing required fields per
   entry type, duplicate keys, entries with no DOI/URL.
+
+### Public reference data (Aquaculture_Data archive)
+
+[Aquaculture_Data](https://github.com/oceanfarm1992-design/Aquaculture_Data)
+collects open public data and keeps weekly snapshots as GitHub Releases. These
+tools download the tables into a local cache **outside this repository**
+(`~/.aquaculture-manuscript-mcp/reference-data`, or `AQUA_REFERENCE_DATA_DIR`)
+and answer lookups from it. No key is needed. To raise GitHub's limit of 60
+requests per hour, set `GITHUB_TOKEN` in the server's environment. Use
+`AQUA_REFERENCE_DATA_REPO` to point at a fork.
+
+- `sync_reference_data(tables=None, force=False)` downloads or refreshes the
+  tables. With no `tables` it fetches the default set:
+  - FAO aquaculture production
+  - World Bank capture fisheries
+  - OpenAlex research publications
+  - Norwegian salmon prices
+  - UN Comtrade trade
+  - the WoRMS and FishBase species tables, once they are archived
+
+  Tables that have not changed are skipped. Big tables such as
+  `eurostat_aquaculture_production` (about 190 MB) are fetched only when you
+  name them in `tables`.
+- `reference_data_status()` lists the cached tables, the release they came
+  from and their licences.
+- `lookup_aquaculture_production(species, country, year_from, year_to, measure, environment, group_by)`
+  returns FAO FishStat totals for the Introduction and Discussion. It also
+  returns:
+  - the species and countries that matched, so you can check a partial name
+    did not catch extra species;
+  - which cells FAO imputed or estimated;
+  - the FAO release to cite.
+- `search_reference_publications(query, year_from, open_access_only, work_type)`
+  searches recent OpenAlex papers and datasets. The results are only
+  candidates: verify each one with `resolve_doi_metadata` before citing it.
+- `lookup_species_reference(scientific_name)` returns:
+  - WoRMS taxonomy and authority;
+  - FishBase maximum size;
+  - growth parameters (L∞, K) and length-weight parameters (a, b) for each
+    population.
+
+  It needs the archive's monthly species tables.
+
+FAO and FishBase data are licensed for **non-commercial use with
+attribution**. Every result carries its source, the page to cite and the
+licence. The archive holds open data only. Your farm records are never sent
+to it, and nothing from the cache is committed here.
 
 ### Real statistics (scipy/statsmodels — the model never computes a p-value itself)
 
