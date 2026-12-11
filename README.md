@@ -428,6 +428,18 @@ cited study.
   lookups against the CrossRef registry (api.crossref.org), so the
   literature-agent's "never fabricate a citation" rule has an actual external
   source to check against instead of relying on model memory.
+- `search_citations` also takes `title_terms`, `from_year`, `until_year`
+  and `work_type`. CrossRef's keyword ranking is loose: a broad query such
+  as "rabbitfish aquaculture United Arab Emirates" returns mostly papers
+  about the UAE. `title_terms=["Siganus"]` adds the term to the query and
+  keeps only titles that contain it; `work_type="journal-article"` drops
+  theses, reports and front matter.
+- `fetch_abstract(doi)` — the paper's abstract from OpenAlex, then Semantic
+  Scholar, so findings are summarised from the paper rather than its title.
+  When only Semantic Scholar's machine-written TLDR exists it comes back with
+  `auto_generated: true`: flag that finding and check it in the full paper
+  (these summaries can be wrong). When nothing is found, `abstract` is
+  `null`, and the paper should be read or left unannotated.
 - `validate_bibtex(bibtex_text)` — parse errors, missing required fields per
   entry type, duplicate keys, entries with no DOI/URL.
 
@@ -511,6 +523,12 @@ to it, and nothing from the cache is committed here.
   tables, hanging-indent references, AI-disclosure section). Renders exactly
   what it's given — a missing section stays missing rather than being filled
   with something plausible-sounding.
+- `export_annotated_bibliography_docx(output_path, title, entries, intro=None, gaps=None, unannotated=None)`
+  — the output for literature-review work. Each entry is
+  `{citation, doi, finding, relevance, section, auto_summary}`: entries are
+  grouped by section, references get a hanging indent and a clickable DOI,
+  and `auto_summary` findings are marked ⚠ with a note to check the paper.
+  Missing findings are left out, never filled in.
 
 ## Deployment
 

@@ -139,3 +139,200 @@ def export_manuscript_docx(
         "reference_count": len(references or []),
         "has_ai_disclosure": bool(ai_disclosure),
     }
+
+
+# ---------------------------------------------------------------------------
+# Annotated bibliography — for literature-review work, where a full manuscript
+# layout (abstract, keywords, IMRaD sections) doesn't fit.
+# ---------------------------------------------------------------------------
+
+_AUTO_MARK = "\u26a0"
+
+
+def _add_hyperlink(paragraph, url: str, text: str) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    r_id = paragraph.part.relate_to(
+        url,
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+        is_external=True,
+    )
+    link = OxmlElement("w:hyperlink")
+    link.set(qn("r:id"), r_id)
+    run = OxmlElement("w:r")
+    rpr = OxmlElement("w:rPr")
+    for tag, val in (("w:color", "0B5C8A"), ("w:u", "single")):
+        el = OxmlElement(tag)
+        el.set(qn("w:val"), val)
+        rpr.append(el)
+    run.append(rpr)
+    t = OxmlElement("w:t")
+    t.text = text
+    t.set(qn("xml:space"), "preserve")
+    run.append(t)
+    link.append(run)
+    paragraph._p.append(link)
+
+
+def _add_marked_text(paragraph, text: str, bold: bool = False) -> None:
+    """Render *italic* spans (journal and species names) inside citation text."""
+    import re
+
+    for part in re.split(r"(\*[^*]+\*)", text):
+        if not part:
+            continue
+        if len(part) > 2 and part.startswith("*") and part.endswith("*"):
+            run = paragraph.add_run(part[1:-1])
+            run.italic = True
+        else:
+            run = paragraph.add_run(part)
+        if bold:
+            run.bold = True
+
+
+def _add_page_number_footer(section, label: str) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    p = section.footer.paragraphs[0]
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    lead = p.add_run(f"{label}  ·  page ")
+    lead.font.size = Pt(9)
+    field = p.add_run()
+    field.font.size = Pt(9)
+    begin = OxmlElement("w:fldChar")
+    begin.set(qn("w:fldCharType"), "begin")
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = "PAGE"
+    end = OxmlElement("w:fldChar")
+    end.set(qn("w:fldCharType"), "end")
+    for el in (begin, instr, end):
+        field._r.append(el)
+
+
+def export_annotated_bibliography_docx(
+    output_path: str,
+    title: str,
+    entries: list[dict],
+    intro: list[str] | None = None,
+    gaps: list[str] | None = None,
+    unannotated: list[str] | None = None,
+) -> dict:
+    """Write an annotated bibliography to a real .docx file.
+
+    entries: list of {"citation": str, "doi": str | None, "finding": str,
+        "relevance": str, "section": str | None, "auto_summary": bool}.
+        Citation text may mark italics with *asterisks*. Entries are grouped
+        under their "section" heading in first-appearance order.
+        auto_summary=True marks a finding taken from a machine-generated
+        summary (see fetch_abstract) with a warning sign and a note to check
+        the paper. A missing finding or relevance is left out, never filled.
+    intro: optional paragraphs before the list (scope, how it was checked).
+    gaps: optional numbered list of research gaps.
+    unannotated: optional citation strings found but not annotated.
+    """
+    import re
+
+    from docx.shared import Cm, RGBColor
+
+    if not entries:
+        raise ValueError("entries is empty — nothing to export")
+    for i, entry in enumerate(entries):
+        if not str(entry.get("citation", "")).strip():
+            raise ValueError(f"entry {i} has no citation")
+
+    document = Document()
+    normal = document.styles["Normal"]
+    normal.font.name = "Calibri"
+    normal.font.size = Pt(11)
+    normal.paragraph_format.space_after = Pt(6)
+    accent = RGBColor(0x1F, 0x4E, 0x5F)
+    for style_name, size in (("Title", 20), ("Heading 1", 14)):
+        st = document.styles[style_name]
+        st.font.name = "Calibri"
+        st.font.size = Pt(size)
+        st.font.color.rgb = accent
+        st.paragraph_format.keep_with_next = True
+    section = document.sections[0]
+    section.page_width, section.page_height = Cm(21.0), Cm(29.7)
+    section.left_margin = section.right_margin = Cm(2.3)
+
+    title_p = document.add_paragraph(style="Title")
+    _add_marked_text(title_p, title)
+    for paragraph_text in intro or []:
+        if paragraph_text.strip():
+            _add_marked_text(document.add_paragraph(), paragraph_text.strip())
+
+    if any(e.get("auto_summary") for e in entries):
+        note = document.add_paragraph()
+        warn = note.add_run(f"{_AUTO_MARK} ")
+        warn.font.name = "Segoe UI Symbol"
+        note.add_run(
+            "marks a finding taken from a machine-generated summary because the "
+            "authors' abstract was not openly available. Check it against the full paper before citing."
+        ).italic = True
+
+    order: list[str] = []
+    grouped: dict[str, list[dict]] = {}
+    for entry in entries:
+        key = (entry.get("section") or "").strip()
+        if key not in grouped:
+            order.append(key)
+            grouped[key] = []
+        grouped[key].append(entry)
+
+    for key in order:
+        if key:
+            document.add_heading(key, level=1)
+        for entry in grouped[key]:
+            p = document.add_paragraph()
+            p.paragraph_format.left_indent = Cm(0.9)
+            p.paragraph_format.first_line_indent = Cm(-0.9)
+            p.paragraph_format.space_before = Pt(8)
+            p.paragraph_format.space_after = Pt(2)
+            p.paragraph_format.keep_with_next = True
+            _add_marked_text(p, entry["citation"].strip())
+            doi = (entry.get("doi") or "").strip()
+            if doi:
+                doi = re.sub(r"^(https?://doi\.org/|doi:)", "", doi)
+                p.add_run(" ")
+                _add_hyperlink(p, f"https://doi.org/{doi}", f"https://doi.org/{doi}")
+            if entry.get("auto_summary"):
+                warn = p.add_run(f" {_AUTO_MARK}")
+                warn.font.name = "Segoe UI Symbol"
+            for label, field in (("Finding", "finding"), ("Relevance", "relevance")):
+                text = (entry.get(field) or "").strip()
+                if not text:
+                    continue
+                if field == "finding" and entry.get("auto_summary"):
+                    label = "Finding (auto-summary)"
+                b = document.add_paragraph(style="List Bullet")
+                b.paragraph_format.left_indent = Cm(1.5)
+                b.paragraph_format.space_after = Pt(2)
+                b.add_run(f"{label}: ").italic = True
+                _add_marked_text(b, text)
+
+    if gaps:
+        document.add_heading("Research gaps", level=1)
+        for gap in gaps:
+            _add_marked_text(document.add_paragraph(style="List Number"), gap)
+
+    if unannotated:
+        document.add_heading("Found but not annotated", level=1)
+        for item in unannotated:
+            _add_marked_text(document.add_paragraph(style="List Bullet"), item)
+
+    _add_page_number_footer(section, re.sub(r"\*", "", title))
+    document.core_properties.title = re.sub(r"\*", "", title)
+    document.save(output_path)
+
+    return {
+        "file_path": output_path,
+        "entry_count": len(entries),
+        "sections": [k for k in order if k],
+        "auto_summary_count": sum(1 for e in entries if e.get("auto_summary")),
+        "entries_without_doi": sum(1 for e in entries if not (e.get("doi") or "").strip()),
+        "gap_count": len(gaps or []),
+    }
