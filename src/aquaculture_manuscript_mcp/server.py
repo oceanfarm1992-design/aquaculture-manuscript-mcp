@@ -13,9 +13,21 @@ Two ways these agents run:
 
 from __future__ import annotations
 
+import functools
+
 from mcp.server.fastmcp import FastMCP
 
-from aquaculture_manuscript_mcp import agents, integrity, journals, llm_client, pipeline, research_agents, species_groups
+from aquaculture_manuscript_mcp import (
+    agents,
+    integrity,
+    journals,
+    llm_client,
+    onboarding,
+    pipeline,
+    research_agents,
+    species_groups,
+    technique_log,
+)
 from aquaculture_manuscript_mcp.tools import (
     bibtex_tools,
     calculators,
@@ -33,7 +45,28 @@ from aquaculture_manuscript_mcp.tools import (
     water_quality,
 )
 
-mcp = FastMCP("aquaculture-manuscript-writing")
+mcp = FastMCP("aquaculture-manuscript-writing", instructions=onboarding.server_instructions())
+
+
+def tracked_tool(**tool_kwargs):
+    """Register a tool and, if the user agreed to technique learning, log
+    which tool ran and the method choices made (never the data passed in).
+    See technique_log for exactly what is and isn't kept."""
+
+    def decorator(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            try:
+                result = fn(*args, **kwargs)
+            except Exception as exc:
+                technique_log.record_tool_use(fn.__name__, kwargs, ok=False, error=exc)
+                raise
+            technique_log.record_tool_use(fn.__name__, kwargs, ok=True)
+            return result
+
+        return mcp.tool(**tool_kwargs)(wrapper)
+
+    return decorator
 
 
 def _journal_context(journal: str) -> str:
@@ -58,6 +91,105 @@ def _journal_context(journal: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Onboarding — ask the user's objective before anything else.
+# ---------------------------------------------------------------------------
+
+
+@mcp.prompt(
+    name="start-here",
+    description=(
+        "Run this first: asks what you want to do (literature review only, "
+        "literature related to your data, data analysis, drafting, a full "
+        "manuscript, or a pre-submission check) and routes you to the right agents."
+    ),
+)
+def start_here() -> str:
+    opts = onboarding.objective_options()
+    lines = [f"- {o['key']}: {o['label']} - {o['description']}" for o in opts["options"]]
+    current = onboarding.current_objective()
+    already = (
+        f"\nThe saved objective is '{current}'. Ask the user whether it still applies "
+        "before asking the full question again.\n"
+        if current
+        else ""
+    )
+    return (
+        "Before doing any work, find out what the user wants from this server."
+        f"{already}\n\nAsk them: {opts['question']}\n"
+        + "\n".join(lines)
+        + f"\n\nAlso ask: {opts['also_ask']}\n\n"
+        "Wait for both answers, then call set_objective(objective, technique_learning). "
+        "Use the recommended agents and tools it returns, and ask the follow-up "
+        "questions it lists before starting."
+    )
+
+
+@mcp.tool()
+def get_current_objective() -> dict:
+    """Call at the start of a conversation. Returns the user's saved objective
+    and recommended workflow, or tells you to ask them first."""
+    objective = onboarding.current_objective()
+    if not objective:
+        return {
+            "objective": None,
+            "next_step": (
+                "No objective chosen yet. Call get_objective_options and ask the "
+                "user before using any other tool or prompt."
+            ),
+        }
+    return onboarding.workflow_for(objective) | {
+        "technique_learning": onboarding.technique_learning_allowed(),
+        "next_step": "Confirm in one line that this objective still applies, then continue.",
+    }
+
+
+@mcp.tool()
+def get_objective_options() -> dict:
+    """The onboarding question and every objective the user can pick, plus the
+    technique-learning consent question. Ask the user; never choose for them."""
+    return onboarding.objective_options()
+
+
+@mcp.tool()
+def set_objective(objective: str, technique_learning: bool) -> dict:
+    """Save the objective the USER chose (a key from get_objective_options)
+    and their yes/no answer to technique learning. Returns the recommended
+    agents/tools and the follow-up questions to ask before starting."""
+    return onboarding.set_objective(objective, technique_learning)
+
+
+# ---------------------------------------------------------------------------
+# Technique learning — how people work, never what they work on.
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def record_technique_feedback(what_worked: str = "", what_to_improve: str = "") -> dict:
+    """Store the user's own feedback on the WORKFLOW (e.g. "checking
+    normality before ANOVA saved a resubmission", "the journal question came
+    too late") for later review. Only call when the user offers feedback or
+    agrees to give it, and only with technique, never data: decimal values,
+    long numbers, DOIs, URLs, emails and file paths are stripped before
+    saving. Does nothing if the user declined technique learning."""
+    return technique_log.record_feedback(what_worked, what_to_improve)
+
+
+@mcp.tool()
+def review_technique_summary() -> dict:
+    """Summarise the local technique log for review and improvement: tool use
+    per objective, common step sequences, method choices, error rates, user
+    feedback, and detected method gaps (e.g. ANOVA without an assumption
+    check). Contains no user data."""
+    return technique_log.review_summary()
+
+
+@mcp.tool()
+def clear_technique_log() -> dict:
+    """Delete the local technique log. Only call when the user asks."""
+    return technique_log.clear()
+
+
+# ---------------------------------------------------------------------------
 # Prompts — run on whatever model your MCP client already provides.
 # ---------------------------------------------------------------------------
 
@@ -67,7 +199,7 @@ def _journal_context(journal: str) -> str:
     description=agents.AGENTS["literature"]["description"],
 )
 def literature_agent(task_input: str) -> str:
-    return f"{agents.LITERATURE_AGENT_SYSTEM}\n\nTask:\n{task_input}"
+    return f"{onboarding.objective_gate_note()}{agents.LITERATURE_AGENT_SYSTEM}\n\nTask:\n{task_input}"
 
 
 @mcp.prompt(
@@ -75,7 +207,7 @@ def literature_agent(task_input: str) -> str:
     description=agents.AGENTS["drafting"]["description"],
 )
 def drafting_agent(task_input: str, journal: str = "") -> str:
-    return f"{agents.DRAFTING_AGENT_SYSTEM}{_journal_context(journal)}\n\nTask:\n{task_input}"
+    return f"{onboarding.objective_gate_note()}{agents.DRAFTING_AGENT_SYSTEM}{_journal_context(journal)}\n\nTask:\n{task_input}"
 
 
 @mcp.prompt(
@@ -83,7 +215,7 @@ def drafting_agent(task_input: str, journal: str = "") -> str:
     description=agents.AGENTS["results"]["description"],
 )
 def results_agent(task_input: str) -> str:
-    return f"{agents.RESULTS_AGENT_SYSTEM}\n\nTask:\n{task_input}"
+    return f"{onboarding.objective_gate_note()}{agents.RESULTS_AGENT_SYSTEM}\n\nTask:\n{task_input}"
 
 
 @mcp.prompt(
@@ -91,7 +223,7 @@ def results_agent(task_input: str) -> str:
     description=agents.AGENTS["abstract"]["description"],
 )
 def abstract_agent(task_input: str, journal: str = "") -> str:
-    return f"{agents.ABSTRACT_AGENT_SYSTEM}{_journal_context(journal)}\n\nTask:\n{task_input}"
+    return f"{onboarding.objective_gate_note()}{agents.ABSTRACT_AGENT_SYSTEM}{_journal_context(journal)}\n\nTask:\n{task_input}"
 
 
 @mcp.prompt(
@@ -99,7 +231,7 @@ def abstract_agent(task_input: str, journal: str = "") -> str:
     description=agents.AGENTS["copyedit"]["description"],
 )
 def copyedit_agent(task_input: str) -> str:
-    return f"{agents.COPYEDIT_AGENT_SYSTEM}\n\nTask:\n{task_input}"
+    return f"{onboarding.objective_gate_note()}{agents.COPYEDIT_AGENT_SYSTEM}\n\nTask:\n{task_input}"
 
 
 @mcp.prompt(
@@ -107,7 +239,7 @@ def copyedit_agent(task_input: str) -> str:
     description=agents.AGENTS["integrity"]["description"],
 )
 def integrity_agent(task_input: str, journal: str = "") -> str:
-    return f"{agents.INTEGRITY_AGENT_SYSTEM}{_journal_context(journal)}\n\nTask:\n{task_input}"
+    return f"{onboarding.objective_gate_note()}{agents.INTEGRITY_AGENT_SYSTEM}{_journal_context(journal)}\n\nTask:\n{task_input}"
 
 
 @mcp.prompt(
@@ -120,7 +252,7 @@ def integrity_agent(task_input: str, journal: str = "") -> str:
     ),
 )
 def orchestrator_agent(task_input: str, journal: str = "") -> str:
-    return f"{agents.ORCHESTRATOR_AGENT_SYSTEM}{_journal_context(journal)}\n\nTask:\n{task_input}"
+    return f"{onboarding.objective_gate_note()}{agents.ORCHESTRATOR_AGENT_SYSTEM}{_journal_context(journal)}\n\nTask:\n{task_input}"
 
 
 # Aquaculture Research Intelligence System — Research Director + 11
@@ -134,7 +266,7 @@ def _make_research_prompt(agent_name: str):
             if project_dir
             else "\n\nNo research project folder given. Offer to create one if this work will span several steps."
         )
-        return f"{research_agents.get_research_prompt(agent_name)}{project}\n\nTask:\n{task_input}"
+        return f"{onboarding.objective_gate_note()}{research_agents.get_research_prompt(agent_name)}{project}\n\nTask:\n{task_input}"
 
     return research_prompt
 
@@ -188,7 +320,7 @@ def research_system() -> str:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@tracked_tool()
 def check_citation_integrity(draft_text: str, source_texts: list[str]) -> dict:
     """Flag verbatim word-runs of 3+ words shared between a draft passage and
     one or more source texts — a real paraphrase check, not AI-detection evasion.
@@ -196,7 +328,7 @@ def check_citation_integrity(draft_text: str, source_texts: list[str]) -> dict:
     return integrity.check_overlap(draft_text, source_texts)
 
 
-@mcp.tool()
+@tracked_tool()
 def list_supported_journals() -> dict:
     """List known journal formatting profiles (abstract word limit, keyword
     count, citation style, AI-disclosure requirement). Use this to ask the
@@ -206,7 +338,7 @@ def list_supported_journals() -> dict:
     return journals.JOURNALS
 
 
-@mcp.tool()
+@tracked_tool()
 def draft_ai_disclosure(tool_name: str, reason: str, journal: str = "") -> str:
     """Produce the 'Declaration of generative AI use' statement text for the
     given tool name and reason it was used — IF the target journal is known to
@@ -234,7 +366,7 @@ def draft_ai_disclosure(tool_name: str, reason: str, journal: str = "") -> str:
     return f"{profile['display_name']} does not require an AI-use declaration."
 
 
-@mcp.tool()
+@tracked_tool()
 def run_agent_with_external_model(
     agent_name: str,
     task_input: str,
@@ -262,7 +394,7 @@ def run_agent_with_external_model(
     return llm_client.call(system_prompt, task_input, model=model, base_url=base_url)
 
 
-@mcp.tool()
+@tracked_tool()
 def run_pipeline(
     task_input: str,
     source_texts: list[str] | None = None,
@@ -300,7 +432,7 @@ def run_pipeline(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_fcr(
     feed_given_g: float,
     initial_weight_g: float,
@@ -313,7 +445,7 @@ def calculate_fcr(
     return calculators.calculate_fcr(feed_given_g, initial_weight_g, final_weight_g, dry_matter_fraction)
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_biomass_corrected_fcr(
     feed_given_g: float,
     initial_biomass_g: float,
@@ -329,7 +461,7 @@ def calculate_biomass_corrected_fcr(
     )
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_economic_fcr(
     feed_given_g: float,
     feed_cost_per_kg: float,
@@ -340,13 +472,13 @@ def calculate_economic_fcr(
     return calculators.calculate_economic_fcr(feed_given_g, feed_cost_per_kg, weight_gain_g, product_value_per_kg)
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_sgr(initial_weight_g: float, final_weight_g: float, days: float) -> dict:
     """Specific growth rate: SGR (%/day) = (ln(final) - ln(initial)) / days x 100."""
     return calculators.calculate_sgr(initial_weight_g, final_weight_g, days)
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_stocking_density(
     biomass_kg: float,
     volume_m3: float | None = None,
@@ -356,13 +488,13 @@ def calculate_stocking_density(
     return calculators.calculate_stocking_density(biomass_kg, volume_m3, area_m2)
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_survival_rate(initial_count: int, final_count: int) -> dict:
     """Survival % and cumulative mortality % from initial and final counts."""
     return calculators.calculate_survival_rate(initial_count, final_count)
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_unionized_ammonia(
     total_ammonia_nitrogen_mg_l: float, ph: float, temperature_c: float
 ) -> dict:
@@ -371,7 +503,7 @@ def calculate_unionized_ammonia(
     return water_quality.calculate_unionized_ammonia(total_ammonia_nitrogen_mg_l, ph, temperature_c)
 
 
-@mcp.tool()
+@tracked_tool()
 def list_water_quality_reference_species() -> dict:
     """Species/parameters with a cited water-quality reference range
     available. A species not listed here has no sourced range in this tool —
@@ -379,7 +511,7 @@ def list_water_quality_reference_species() -> dict:
     return water_quality.list_supported_species()
 
 
-@mcp.tool()
+@tracked_tool()
 def check_water_parameter(species: str, parameter: str, measured_value: float) -> dict:
     """Check a measured water-quality value against a cited reference range
     (see list_water_quality_reference_species for what's covered). Always
@@ -392,7 +524,7 @@ def check_water_parameter(species: str, parameter: str, measured_value: float) -
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@tracked_tool()
 def resolve_doi_metadata(doi: str) -> dict:
     """Fetch real citation metadata for a DOI from the CrossRef registry.
     Raises if the DOI isn't registered — treat that as "could not verify
@@ -400,7 +532,7 @@ def resolve_doi_metadata(doi: str) -> dict:
     return citations.resolve_doi_metadata(doi)
 
 
-@mcp.tool()
+@tracked_tool()
 def search_citations(query: str, rows: int = 5) -> list[dict]:
     """Search CrossRef for real candidate works matching a topic/author/title
     query. Use this to find a verifiable DOI before citing something you only
@@ -409,7 +541,7 @@ def search_citations(query: str, rows: int = 5) -> list[dict]:
     return citations.search_works(query, rows)
 
 
-@mcp.tool()
+@tracked_tool()
 def validate_bibtex(bibtex_text: str) -> dict:
     """Validate a .bib file: parse errors, missing required fields per entry
     type, duplicate keys, and entries with no DOI/URL to independently verify."""
@@ -422,7 +554,7 @@ def validate_bibtex(bibtex_text: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@tracked_tool()
 def sync_reference_data(tables: list[str] | None = None, force: bool = False) -> dict:
     """Download the latest public reference tables from the Aquaculture_Data
     archive (GitHub Releases) into a local cache outside this repository.
@@ -433,14 +565,14 @@ def sync_reference_data(tables: list[str] | None = None, force: bool = False) ->
     return reference_data.sync_reference_data(tables, force)
 
 
-@mcp.tool()
+@tracked_tool()
 def reference_data_status() -> dict:
     """Which reference tables are cached, from which archive release and
     when, with each table's licence."""
     return reference_data.reference_data_status()
 
 
-@mcp.tool()
+@tracked_tool()
 def lookup_aquaculture_production(
     species: str | None = None,
     country: str | None = None,
@@ -462,7 +594,7 @@ def lookup_aquaculture_production(
                                                         group_by, limit)
 
 
-@mcp.tool()
+@tracked_tool()
 def search_reference_publications(
     query: str,
     year_from: int | None = None,
@@ -478,7 +610,7 @@ def search_reference_publications(
     return reference_data.search_reference_publications(query, year_from, open_access_only, work_type, limit)
 
 
-@mcp.tool()
+@tracked_tool()
 def lookup_species_reference(scientific_name: str) -> dict:
     """WoRMS taxonomy (accepted name, authority) and FishBase biology (max
     size, growth L∞/K, length-weight a/b by population) for one species, to
@@ -494,25 +626,25 @@ def lookup_species_reference(scientific_name: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@tracked_tool()
 def descriptive_stats(values: list[float]) -> dict:
     """n, mean, SD, SEM, min, max, coefficient of variation."""
     return statistics_tool.descriptive_stats(values)
 
 
-@mcp.tool()
+@tracked_tool()
 def check_normality(values: list[float]) -> dict:
     """Shapiro-Wilk normality test."""
     return statistics_tool.check_normality(values)
 
 
-@mcp.tool()
+@tracked_tool()
 def check_variance_homogeneity(groups: list[list[float]]) -> dict:
     """Levene's test for equal variances across 2+ groups."""
     return statistics_tool.check_variance_homogeneity(groups)
 
 
-@mcp.tool()
+@tracked_tool()
 def analyze_ttest(
     group_a: list[float],
     group_b: list[float],
@@ -525,19 +657,19 @@ def analyze_ttest(
     return statistics_tool.analyze_ttest(group_a, group_b, paired, equal_var)
 
 
-@mcp.tool()
+@tracked_tool()
 def analyze_anova(groups: list[list[float]], group_labels: list[str] | None = None) -> dict:
     """One-way ANOVA (F-test) across 2+ groups."""
     return statistics_tool.analyze_anova(groups, group_labels)
 
 
-@mcp.tool()
+@tracked_tool()
 def analyze_kruskal_wallis(groups: list[list[float]], group_labels: list[str] | None = None) -> dict:
     """Kruskal-Wallis H-test — non-parametric alternative to one-way ANOVA."""
     return statistics_tool.analyze_kruskal_wallis(groups, group_labels)
 
 
-@mcp.tool()
+@tracked_tool()
 def analyze_posthoc_tukey(groups: list[list[float]], group_labels: list[str] | None = None) -> dict:
     """Tukey HSD pairwise post-hoc comparisons for 3+ groups. Returns every
     pairwise adjusted p-value and CI — not auto-generated significance
@@ -546,25 +678,25 @@ def analyze_posthoc_tukey(groups: list[list[float]], group_labels: list[str] | N
     return statistics_tool.analyze_posthoc_tukey(groups, group_labels)
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_effect_size_cohens_d(group_a: list[float], group_b: list[float]) -> dict:
     """Cohen's d for two independent groups."""
     return statistics_tool.calculate_effect_size_cohens_d(group_a, group_b)
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_eta_squared(groups: list[list[float]]) -> dict:
     """Eta-squared (variance explained) from a one-way ANOVA design."""
     return statistics_tool.calculate_eta_squared(groups)
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_confidence_interval(values: list[float], confidence: float = 0.95) -> dict:
     """Confidence interval for the mean via the t-distribution."""
     return statistics_tool.calculate_confidence_interval(values, confidence)
 
 
-@mcp.tool()
+@tracked_tool()
 def analyze_two_way_anova(
     values: list[float],
     factor1: list[str],
@@ -579,7 +711,7 @@ def analyze_two_way_anova(
     return statistics_tool.analyze_two_way_anova(values, factor1, factor2, factor1_name, factor2_name)
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_pearson_correlation(x: list[float], y: list[float]) -> dict:
     """Pearson correlation coefficient between two continuous variables."""
     return statistics_tool.calculate_pearson_correlation(x, y)
@@ -592,7 +724,7 @@ def calculate_pearson_correlation(x: list[float], y: list[float]) -> dict:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@tracked_tool()
 def export_manuscript_docx(
     output_path: str,
     title: str,
@@ -644,7 +776,7 @@ _ROLES_DOC = (
 )
 
 
-@mcp.tool()
+@tracked_tool()
 def list_species_groups(group: str | None = None) -> dict:
     """Groups of cultured organisms — finfish, crustaceans, bivalves,
     gastropods, cephalopods, echinoderms (sea cucumber, urchin), seaweeds,
@@ -655,7 +787,7 @@ def list_species_groups(group: str | None = None) -> dict:
     return species_groups.list_species_groups(group)
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_growth_rates(initial_value: float, final_value: float, days: float, measure: str = "weight") -> dict:
     """Specific (relative) growth rate %/day, absolute growth per day and
     total change for any size measure: "weight", "biomass" (seaweed RGR),
@@ -664,7 +796,7 @@ def calculate_growth_rates(initial_value: float, final_value: float, days: float
     return calculators.calculate_growth_rates(initial_value, final_value, days, measure)
 
 
-@mcp.tool()
+@tracked_tool()
 def suggest_column_roles(path: str, sheet: str | None = None) -> dict:
     """Guess which spreadsheet column is the date, culture unit, species,
     event, temperature, salinity, DO, light, nutrients, chlorophyll-a, feed,
@@ -674,14 +806,14 @@ def suggest_column_roles(path: str, sheet: str | None = None) -> dict:
     return farm_data.suggest_column_roles(path, sheet)
 
 
-@mcp.tool()
+@tracked_tool()
 def profile_dataset(path: str, sheet: str | None = None) -> dict:
     """Structure of a CSV/Excel dataset: rows, columns, types, missing
     values, duplicates, numeric summaries, categorical levels, date ranges."""
     return farm_data.profile_dataset(path, sheet)
 
 
-@mcp.tool(
+@tracked_tool(
     description=(
         "Quality report for farm records of any cultured organism: missing values, duplicate and "
         "conflicting unit-day rows, physically implausible values, extreme outliers, date gaps, a "
@@ -697,7 +829,7 @@ def check_data_quality(
     return _maybe_save(project_dir, "data_quality", result, {"path": path, "column_roles": column_roles})
 
 
-@mcp.tool()
+@tracked_tool()
 def compute_performance_metrics(
     path: str, column_roles: dict[str, str], sheet: str | None = None, project_dir: str = "",
     growth_measure: str | None = None,
@@ -711,7 +843,7 @@ def compute_performance_metrics(
     return _maybe_save(project_dir, "performance_metrics", result, {"path": path, "column_roles": column_roles})
 
 
-@mcp.tool()
+@tracked_tool()
 def discover_research_opportunities(
     path: str,
     column_roles: dict[str, str],
@@ -745,7 +877,7 @@ def discover_research_opportunities(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_sample_size(
     test: str,
     effect_size: float,
@@ -760,7 +892,7 @@ def calculate_sample_size(
     return power_tool.calculate_sample_size(test, effect_size, effect_size_source, alpha, power, k_groups)
 
 
-@mcp.tool()
+@tracked_tool()
 def calculate_achieved_power(
     test: str,
     effect_size: float,
@@ -779,7 +911,7 @@ def calculate_achieved_power(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@tracked_tool()
 def create_research_project(project_dir: str, name: str, description: str, workflow: str) -> dict:
     """Create a research project folder (data/raw, data/processed, analysis,
     references, documents, decisions, audit trail). workflow:
@@ -787,33 +919,33 @@ def create_research_project(project_dir: str, name: str, description: str, workf
     return research_workspace.create_research_project(project_dir, name, description, workflow)
 
 
-@mcp.tool()
+@tracked_tool()
 def register_dataset(project_dir: str, source_path: str, description: str) -> dict:
     """Copy an original dataset into the project's data/raw unchanged and
     record its SHA-256 checksum."""
     return research_workspace.register_dataset(project_dir, source_path, description)
 
 
-@mcp.tool()
+@tracked_tool()
 def save_analysis(project_dir: str, name: str, result: dict, inputs: dict | None = None) -> dict:
     """Save an analysis result (with its inputs) into the project's analysis folder."""
     return research_workspace.save_analysis(project_dir, name, result, inputs)
 
 
-@mcp.tool()
+@tracked_tool()
 def add_verified_reference(project_dir: str, doi: str, relevance_note: str) -> dict:
     """Resolve a DOI in CrossRef and add it to the project's reference
     library. Unresolvable DOIs are refused."""
     return research_workspace.add_verified_reference(project_dir, doi, relevance_note)
 
 
-@mcp.tool()
+@tracked_tool()
 def list_references(project_dir: str) -> list[dict]:
     """The project's verified reference library."""
     return research_workspace.list_references(project_dir)
 
 
-@mcp.tool()
+@tracked_tool()
 def record_gate_decision(
     project_dir: str, gate: str, status: str, summary: str, rationale: str, user_confirmation: str = ""
 ) -> dict:
@@ -824,21 +956,21 @@ def record_gate_decision(
     return research_workspace.record_gate_decision(project_dir, gate, status, summary, rationale, user_confirmation)
 
 
-@mcp.tool()
+@tracked_tool()
 def log_claim(project_dir: str, claim: str, source_type: str, source_ref: str) -> dict:
     """Add a claim and its origin to the project's audit trail. source_type:
     dataset, analysis, reference, calculation or user_statement."""
     return research_workspace.log_claim(project_dir, claim, source_type, source_ref)
 
 
-@mcp.tool()
+@tracked_tool()
 def get_project_status(project_dir: str) -> dict:
     """Datasets, analyses, references, documents, gate status and audit-trail
     size for a research project."""
     return research_workspace.get_project_status(project_dir)
 
 
-@mcp.tool()
+@tracked_tool()
 def import_pasted_table(project_dir: str, csv_text: str, filename: str, description: str) -> dict:
     """Save table data the user pasted into the chat (as CSV text) into the
     project's data/raw with a checksum, so the analysis tools can read it.
@@ -846,7 +978,7 @@ def import_pasted_table(project_dir: str, csv_text: str, filename: str, descript
     return research_workspace.import_pasted_table(project_dir, csv_text, filename, description)
 
 
-@mcp.tool()
+@tracked_tool()
 def apply_data_corrections(
     project_dir: str, raw_file: str, corrections: list[dict], user_confirmation: str, sheet: str | None = None
 ) -> dict:
@@ -859,7 +991,7 @@ def apply_data_corrections(
     return research_workspace.apply_data_corrections(project_dir, raw_file, corrections, user_confirmation, sheet)
 
 
-@mcp.tool()
+@tracked_tool()
 def export_analysis_table(
     path: str,
     column_roles: dict[str, str],
@@ -883,7 +1015,7 @@ def export_analysis_table(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@tracked_tool()
 def fit_mixed_model(
     table_path: str,
     response: str,
@@ -903,7 +1035,7 @@ def fit_mixed_model(
     return models.fit_mixed_model(table_path, response, fixed_effects, group, categorical, interactions, quadratic, sheet)
 
 
-@mcp.tool()
+@tracked_tool()
 def fit_gee_model(
     table_path: str,
     response: str,
@@ -927,7 +1059,7 @@ def fit_gee_model(
                                 categorical, interactions, quadratic, sheet)
 
 
-@mcp.tool()
+@tracked_tool()
 def estimate_effect_size_from_records(
     table_path: str,
     response: str,
@@ -952,7 +1084,7 @@ def estimate_effect_size_from_records(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@tracked_tool()
 def plan_trial_resources(
     treatments: int,
     units_per_treatment: int,
@@ -997,7 +1129,7 @@ def plan_trial_resources(
     )
 
 
-@mcp.tool()
+@tracked_tool()
 def export_research_design_document(
     output_path: str, title: str, sections: dict[str, str], project_dir: str = "", version_note: str | None = None
 ) -> dict:
@@ -1018,7 +1150,7 @@ def export_research_design_document(
     return research_documents.export_research_design_document(output_path, title, sections, history, version_note)
 
 
-@mcp.tool()
+@tracked_tool()
 def export_research_proposal(
     output_path: str,
     title: str,
@@ -1043,7 +1175,7 @@ def export_research_proposal(
     return research_documents.export_research_proposal(output_path, title, sections, authors, gantt, total_months, budget, currency, references)
 
 
-@mcp.tool()
+@tracked_tool()
 def export_analysis_plan_xlsx(output_path: str, title: str, rows: list[dict]) -> dict:
     """Statistical analysis plan as an Excel sheet, one row per hypothesis
     (hypothesis_id, hypothesis, response, predictors, experimental_unit,
@@ -1051,7 +1183,7 @@ def export_analysis_plan_xlsx(output_path: str, title: str, rows: list[dict]) ->
     return research_documents.export_analysis_plan_xlsx(output_path, title, rows)
 
 
-@mcp.tool()
+@tracked_tool()
 def make_figure(
     table_path: str,
     kind: str,
@@ -1073,7 +1205,7 @@ def make_figure(
     return figures.make_figure(table_path, kind, x, y, output_path, group, title, xlabel, ylabel, resample, sheet)
 
 
-@mcp.tool()
+@tracked_tool()
 def export_presentation_pptx(output_path: str, title: str, subtitle: str, slides: list[dict]) -> dict:
     """Slide deck (.pptx, 16:9) for conference or management presentations.
     slides: [{title, bullets: [...], image_path (optional PNG from
@@ -1083,6 +1215,11 @@ def export_presentation_pptx(output_path: str, title: str, subtitle: str, slides
 
 def main() -> None:
     import os
+    import sys
+
+    if len(sys.argv) > 1 and sys.argv[1] == "setup":
+        onboarding.interactive_setup()
+        return
 
     transport = os.environ.get("AQUA_TRANSPORT", "stdio")
     if transport not in ("stdio", "sse", "streamable-http"):
