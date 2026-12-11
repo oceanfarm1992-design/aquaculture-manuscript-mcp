@@ -43,6 +43,8 @@ agent is built to disclose AI assistance (see `integrity-agent` /
 `draft_ai_disclosure`) and to never fabricate data or citations. See
 `src/aquaculture_manuscript_mcp/agents.py` for the exact rules baked into each one.
 
+**New here?** Follow the step-by-step guide: [docs/how-to-use.md](docs/how-to-use.md).
+
 ## Install
 
 Requires Python 3.10+.
