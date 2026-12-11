@@ -35,7 +35,7 @@ SESSION_ID = uuid.uuid4().hex[:8]
 
 _PARAMETRIC = {"analyze_anova", "analyze_ttest", "analyze_two_way_anova", "analyze_posthoc_tukey"}
 _ASSUMPTION_CHECKS = {"check_normality", "check_variance_homogeneity"}
-_MAX_NOTE_CHARS = 500
+_MAX_NOTE_CHARS = 2000
 
 
 def log_path():
@@ -70,6 +70,16 @@ def _method_choices(tool_name: str, kwargs: dict) -> dict:
         choices["levels"] = [len(set(kwargs.get("factor1") or [])), len(set(kwargs.get("factor2") or []))]
     if "source_texts" in kwargs:
         choices["had_sources"] = bool(kwargs["source_texts"])
+    if tool_name == "search_citations":
+        choices["title_filter"] = bool(kwargs.get("title_terms"))
+        choices["year_filter"] = kwargs.get("from_year") is not None or kwargs.get("until_year") is not None
+        wt = kwargs.get("work_type")
+        choices["work_type"] = wt if wt in (None, "journal-article", "book-chapter", "book", "proceedings-article", "dissertation", "posted-content") else "other"
+    if tool_name == "export_annotated_bibliography_docx":
+        entries = kwargs.get("entries") or []
+        choices["n_entries"] = len(entries)
+        choices["n_auto_summary"] = sum(1 for e in entries if isinstance(e, dict) and e.get("auto_summary"))
+        choices["had_gaps"] = bool(kwargs.get("gaps"))
     if tool_name == "export_manuscript_docx":
         choices["n_sections"] = len(kwargs.get("sections") or [])
         choices["had_tables"] = bool(kwargs.get("tables"))
@@ -238,6 +248,32 @@ def _insights(sessions, tool_entries, errors, tool_counts) -> list[str]:
         notes.append(
             f"{exported_unchecked} of {exported} sessions exported a .docx without "
             "running check_citation_integrity first."
+        )
+
+    searched = summarised = 0
+    for steps in sessions.values():
+        names = {s["tool"] for s in steps}
+        if "search_citations" in names or "search_reference_publications" in names:
+            searched += 1
+            if "fetch_abstract" in names:
+                summarised += 1
+    if searched > summarised:
+        notes.append(
+            f"{searched - summarised} of {searched} sessions searched for literature without "
+            "fetching any abstract; findings may have been summarised from titles."
+        )
+    unfiltered = sum(
+        1 for e in tool_entries
+        if e["tool"] == "search_citations" and (e.get("choices") or {}).get("title_filter") is False
+    )
+    filtered = sum(
+        1 for e in tool_entries
+        if e["tool"] == "search_citations" and (e.get("choices") or {}).get("title_filter") is True
+    )
+    if unfiltered >= 10 and unfiltered > 3 * filtered:
+        notes.append(
+            f"{unfiltered} CrossRef searches ran without title_terms; many calls per session "
+            "suggests noisy results. Prompt for a title filter earlier."
         )
 
     no_journal = sum(

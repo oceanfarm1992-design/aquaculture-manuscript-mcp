@@ -62,17 +62,48 @@ def resolve_doi_metadata(doi: str) -> dict:
     }
 
 
-def search_works(query: str, rows: int = 5) -> list[dict]:
+def search_works(
+    query: str,
+    rows: int = 5,
+    title_terms: list[str] | None = None,
+    from_year: int | None = None,
+    until_year: int | None = None,
+    work_type: str | None = None,
+) -> list[dict]:
     """Search CrossRef for candidate works matching a free-text query (title/
     author/topic). Use this to find a real DOI before citing something you
     only recall the gist of — never cite from this list without confirming
     the result actually supports the claim you're making.
+
+    CrossRef's keyword ranking is loose: a query like "rabbitfish aquaculture
+    United Arab Emirates" mostly returns papers about the UAE, not rabbitfish.
+    To cut that noise:
+    - title_terms: keep only results whose title contains EVERY one of these
+      words (case-insensitive), e.g. ["Siganus"]. The terms are also added
+      to the query, and more candidates are fetched so the filter has enough.
+    - from_year / until_year: publication-year range (inclusive).
+    - work_type: a CrossRef type such as "journal-article" to drop theses,
+      book front matter, peer-review reports and datasets.
     """
     if rows < 1 or rows > 20:
         raise ValueError("rows must be between 1 and 20")
+    terms = [t.strip().lower() for t in (title_terms or []) if t and t.strip()]
+    filters = []
+    if from_year is not None:
+        filters.append(f"from-pub-date:{int(from_year)}")
+    if until_year is not None:
+        filters.append(f"until-pub-date:{int(until_year)}")
+    if work_type:
+        filters.append(f"type:{work_type.strip()}")
+    # Title terms also go into the query itself so CrossRef ranks matching
+    # titles first, then over-fetch so the strict title filter has enough.
+    full_query = " ".join([query, *[t for t in (title_terms or []) if t.strip().lower() not in query.lower()]])
+    params: dict = {"query": full_query, "rows": min(100, rows * 10) if terms else rows}
+    if filters:
+        params["filter"] = ",".join(filters)
     response = httpx.get(
         f"{CROSSREF_BASE}/works",
-        params={"query": query, "rows": rows},
+        params=params,
         headers=_HEADERS,
         timeout=_TIMEOUT,
     )
@@ -81,6 +112,9 @@ def search_works(query: str, rows: int = 5) -> list[dict]:
 
     results = []
     for message in items:
+        title = clean_title((message.get("title") or [None])[0])
+        if terms and not (title and all(t in title.lower() for t in terms)):
+            continue
         authors = [
             f"{a.get('family', '')}, {a.get('given', '')}".strip(", ")
             for a in message.get("author", [])
@@ -88,14 +122,86 @@ def search_works(query: str, rows: int = 5) -> list[dict]:
         results.append(
             {
                 "doi": message.get("DOI"),
-                "title": clean_title((message.get("title") or [None])[0]),
+                "title": title,
                 "authors": authors,
                 "container_title": (message.get("container-title") or [None])[0],
                 "year": _extract_year(message),
+                "type": message.get("type"),
                 "score": message.get("score"),
             }
         )
+        if len(results) >= rows:
+            break
     return results
+
+
+OPENALEX_BASE = "https://api.openalex.org"
+SEMANTIC_SCHOLAR_BASE = "https://api.semanticscholar.org/graph/v1"
+
+
+def _normalise_doi(doi: str) -> str:
+    return doi.strip().removeprefix("https://doi.org/").removeprefix("http://doi.org/").removeprefix("doi:").strip()
+
+
+def _from_inverted_index(index: dict | None) -> str | None:
+    if not index:
+        return None
+    positioned = sorted((pos, word) for word, positions in index.items() for pos in positions)
+    text = " ".join(word for _, word in positioned).strip()
+    return text or None
+
+
+def _looks_like_reference_list(text: str) -> bool:
+    """Some indexed 'abstracts' are really the paper's reference list."""
+    return text.count(" DOI ") >= 3 or len(re.findall(r", V\d+, P\d+", text)) >= 3
+
+
+def fetch_abstract(doi: str) -> dict:
+    """Get a paper's abstract so a finding can be summarised from the paper,
+    not from its title. Tries OpenAlex, then Semantic Scholar's abstract,
+    then Semantic Scholar's machine-written TLDR (flagged auto_generated).
+    Never raises for a missing abstract: returns abstract=None and says so.
+    """
+    doi = _normalise_doi(doi)
+    if not doi:
+        raise ValueError("doi is required")
+    tried: list[str] = []
+
+    try:
+        r = httpx.get(f"{OPENALEX_BASE}/works/doi:{doi}", headers=_HEADERS, timeout=_TIMEOUT)
+        tried.append("openalex")
+        if r.status_code == 200:
+            text = _from_inverted_index(r.json().get("abstract_inverted_index"))
+            if text and not _looks_like_reference_list(text):
+                return {"doi": doi, "abstract": text, "source": "openalex", "auto_generated": False,
+                        "note": "Publisher abstract as indexed by OpenAlex. Confirm key numbers in the paper."}
+    except httpx.HTTPError:
+        tried.append("openalex (failed)")
+
+    try:
+        r = httpx.get(
+            f"{SEMANTIC_SCHOLAR_BASE}/paper/DOI:{doi}",
+            params={"fields": "abstract,tldr"},
+            headers=_HEADERS,
+            timeout=_TIMEOUT,
+        )
+        tried.append("semantic_scholar")
+        if r.status_code == 200:
+            data = r.json()
+            if data.get("abstract"):
+                return {"doi": doi, "abstract": data["abstract"], "source": "semantic_scholar", "auto_generated": False,
+                        "note": "Publisher abstract as indexed by Semantic Scholar. Confirm key numbers in the paper."}
+            tldr = (data.get("tldr") or {}).get("text")
+            if tldr:
+                return {"doi": doi, "abstract": tldr, "source": "semantic_scholar_tldr", "auto_generated": True,
+                        "note": ("Machine-generated one-sentence summary, not the authors' abstract. "
+                                 "Flag any finding taken from it and check it against the full paper before citing.")}
+    except httpx.HTTPError:
+        tried.append("semantic_scholar (failed)")
+
+    return {"doi": doi, "abstract": None, "source": None, "auto_generated": False, "tried": tried,
+            "note": ("No abstract could be retrieved. Read the paper itself before summarising its "
+                     "finding; never summarise from the title alone.")}
 
 
 def _extract_year(message: dict) -> int | None:

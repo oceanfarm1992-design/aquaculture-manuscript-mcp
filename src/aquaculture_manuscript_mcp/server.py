@@ -533,12 +533,35 @@ def resolve_doi_metadata(doi: str) -> dict:
 
 
 @tracked_tool()
-def search_citations(query: str, rows: int = 5) -> list[dict]:
+def search_citations(
+    query: str,
+    rows: int = 5,
+    title_terms: list[str] | None = None,
+    from_year: int | None = None,
+    until_year: int | None = None,
+    work_type: str | None = None,
+) -> list[dict]:
     """Search CrossRef for real candidate works matching a topic/author/title
     query. Use this to find a verifiable DOI before citing something you only
     recall the gist of — confirm a result actually supports your claim before
-    citing it; don't cite from this list on title match alone."""
-    return citations.search_works(query, rows)
+    citing it; don't cite from this list on title match alone.
+
+    CrossRef ranking is loose, so broad place-name queries return off-topic
+    papers. Narrow it: title_terms=["Siganus"] keeps only titles containing
+    every term; from_year/until_year bound the publication year;
+    work_type="journal-article" drops theses, reports and front matter.
+    Then call fetch_abstract on each candidate before summarising it."""
+    return citations.search_works(query, rows, title_terms, from_year, until_year, work_type)
+
+
+@tracked_tool()
+def fetch_abstract(doi: str) -> dict:
+    """Get a paper's abstract (OpenAlex, then Semantic Scholar) so its
+    finding is summarised from the paper, not its title. When only a
+    machine-written summary exists it is returned with auto_generated=True:
+    flag that finding and check it in the full paper. When nothing is found,
+    abstract is None — read the paper or leave it unannotated."""
+    return citations.fetch_abstract(doi)
 
 
 @tracked_tool()
@@ -1211,6 +1234,30 @@ def export_presentation_pptx(output_path: str, title: str, subtitle: str, slides
     slides: [{title, bullets: [...], image_path (optional PNG from
     make_figure), notes (optional speaker notes)}]."""
     return research_documents.export_presentation_pptx(output_path, title, subtitle, slides)
+
+
+@tracked_tool()
+def export_annotated_bibliography_docx(
+    output_path: str,
+    title: str,
+    entries: list[dict],
+    intro: list[str] | None = None,
+    gaps: list[str] | None = None,
+    unannotated: list[str] | None = None,
+) -> dict:
+    """Write an annotated bibliography to a real .docx file — the output for
+    literature-review work, where export_manuscript_docx doesn't fit.
+
+    entries: list of {"citation": str, "doi": str, "finding": str,
+        "relevance": str, "section": str, "auto_summary": bool}. Citation may
+        mark italics with *asterisks*; entries are grouped under "section".
+        Set auto_summary=True when the finding came from a machine-generated
+        summary (fetch_abstract auto_generated=True): it gets a warning mark.
+    intro: optional paragraphs (scope, how sources were checked).
+    gaps: optional research gaps (numbered list).
+    unannotated: optional citations found but not annotated.
+    Renders exactly what it is given; never fills in a missing finding."""
+    return docx_export.export_annotated_bibliography_docx(output_path, title, entries, intro, gaps, unannotated)
 
 
 def main() -> None:

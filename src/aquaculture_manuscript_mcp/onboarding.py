@@ -33,13 +33,22 @@ OBJECTIVES: dict[str, dict] = {
             "search_citations",
             "search_reference_publications",
             "resolve_doi_metadata",
+            "fetch_abstract",
+            "lookup_species_reference",
+            "sync_reference_data",
             "validate_bibtex",
             "check_citation_integrity",
+            "export_annotated_bibliography_docx",
         ],
         "ask_next": [
             "What topic, species and question should the review cover?",
             "Which years should it cover, and is there a minimum source quality (peer-reviewed only)?",
             "Do you want a narrative summary, an annotated bibliography, or a .bib file?",
+        ],
+        "tips": [
+            "Search narrowly: put the genus or species in title_terms and use work_type='journal-article'; broad place-name queries return mostly off-topic papers.",
+            "Call fetch_abstract for each candidate and summarise findings only from the abstract; flag auto_generated summaries.",
+            "lookup_species_reference needs the species tables: run sync_reference_data first if it reports they are not cached.",
         ],
     },
     "literature_for_my_data": {
@@ -55,7 +64,11 @@ OBJECTIVES: dict[str, dict] = {
             "search_citations",
             "search_reference_publications",
             "resolve_doi_metadata",
+            "fetch_abstract",
+            "lookup_species_reference",
+            "sync_reference_data",
             "validate_bibtex",
+            "export_annotated_bibliography_docx",
         ],
         "ask_next": [
             "Which species and life stage did you work with?",
@@ -281,6 +294,7 @@ def workflow_for(objective: str) -> dict:
         "description": spec["description"],
         "recommended_agents_and_tools": spec["recommended"],
         "ask_the_user_next": spec["ask_next"],
+        "tips": spec.get("tips", []),
     }
 
 
