@@ -56,6 +56,62 @@ pip install -e .
 This installs the `aquaculture-manuscript-mcp` command, which runs the server
 over stdio (the standard MCP transport for desktop clients).
 
+### First run: tell it your objective
+
+Right after installing, run:
+
+```bash
+aquaculture-manuscript-mcp setup
+```
+
+It asks **what your objective is** and routes you to the agents and tools
+that fit:
+
+| Objective key | What you get |
+|---|---|
+| `literature_review` | Literature review only: find, vet and summarise published work |
+| `literature_for_my_data` | Literature matching your own species, treatments and variables (you describe the design; raw numbers aren't needed) |
+| `data_analysis` | Calculators, water-quality checks and statistics, no drafting |
+| `farm_data_research` | Research opportunities in your own farm records (quality checks, growth/FCR/survival, candidate topics) |
+| `research_planning` | Hypotheses, experimental design, sample size, resources and a full proposal |
+| `draft_sections` | Draft or revise particular sections |
+| `full_manuscript` | End-to-end manuscript, integrity checks and .docx export |
+| `submission_check` | Pre-submission citation, BibTeX, journal-limit and AI-disclosure checks |
+
+If you skip `setup`, the server asks the same question in chat: its MCP
+instructions tell the client model to call `get_current_objective` first,
+the `start-here` prompt asks it, and every agent prompt asks for the
+objective before working until one is chosen. Run `setup` again, or ask in
+chat, to change it.
+
+### Technique learning (how you work, never your data)
+
+During setup you're also asked whether the server may keep an anonymous,
+**local** log of *how* you work, so the workflow can be reviewed and
+improved. It's off unless you say yes.
+
+- **Kept:** which tool ran, whether it succeeded (and the error type if not),
+  your objective key, a random per-run session id (to see step order), and
+  method choices only: paired/Welch t-test, confidence level, journal
+  profile key, number of groups or factor levels, whether sources, tables or
+  an AI disclosure were supplied.
+- **Never kept:** measurements, group labels, factor names, manuscript text,
+  sources, search queries, DOIs, file paths or author names. Arguments are
+  dropped unless they're on a short allow-list.
+- **Your feedback:** `record_technique_feedback` stores notes about the
+  workflow, after removing decimal values, long numbers, DOIs, URLs, emails
+  and file paths.
+- **Review:** `review_technique_summary` shows tool use per objective,
+  common step sequences, error rates, feedback, and detected method gaps
+  (e.g. ANOVA run before any normality/variance check, .docx exported
+  without a citation-integrity check, journals people use that have no
+  profile yet).
+- **Control:** everything lives in `~/.aquaculture-manuscript-mcp/`
+  (override with `AQUA_HOME`). `clear_technique_log` deletes the log;
+  `AQUA_TECHNIQUE_LOG=off` disables it regardless of your answer. Nothing is
+  sent anywhere. If you want to help improve the project, share the
+  summary yourself.
+
 ### Find the right `command` path for your MCP client — read this before wiring it up
 
 This is the step that actually trips people up, so it gets its own section.
@@ -317,6 +373,17 @@ every sample size in a proposal traces to pilot data, farm records or a
 cited study.
 
 ## Tools reference
+
+### Onboarding and technique learning
+
+- `get_current_objective()` — the saved objective and its recommended
+  workflow, or an instruction to ask the user first.
+- `get_objective_options()` / `set_objective(objective, technique_learning)`
+  — the onboarding question and saving the user's answer.
+- `record_technique_feedback(what_worked, what_to_improve)`,
+  `review_technique_summary()`, `clear_technique_log()` — see "Technique
+  learning" above.
+- `start-here` prompt — asks the objective question in chat.
 
 - `check_citation_integrity(draft_text, source_texts)` — flags any run of 3+
   consecutive words shared between your draft and a source, no LLM call

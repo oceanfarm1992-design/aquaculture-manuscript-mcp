@@ -72,3 +72,12 @@ def farm_csv(tmp_path):
 @pytest.fixture
 def column_roles():
     return dict(COLUMN_ROLES)
+
+
+@pytest.fixture(autouse=True)
+def isolated_aqua_home(tmp_path, monkeypatch):
+    """Keep every test's profile and technique log out of the real home
+    directory, and start each test with no objective chosen."""
+    monkeypatch.setenv("AQUA_HOME", str(tmp_path / "aqua_home"))
+    monkeypatch.delenv("AQUA_TECHNIQUE_LOG", raising=False)
+    return tmp_path / "aqua_home"
